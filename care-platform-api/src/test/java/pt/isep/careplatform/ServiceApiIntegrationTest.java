@@ -889,6 +889,218 @@ class ServiceApiIntegrationTest {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    void filtersServicesByTypeOrLocationAlone() throws Exception {
+        mockMvc.perform(get("/api/v1/services")
+                        .param("type", "PHARMACY"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].name").value("Test Pharmacy"));
+
+        mockMvc.perform(get("/api/v1/services")
+                        .param("coarseLocation", "Boavista"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].name").value("Test Pharmacy"));
+    }
+
+    @Test
+    void returnsCurrentUserForAuthenticatedRequest() throws Exception {
+        mockMvc.perform(get("/api/v1/auth/me")
+                        .header("Authorization", "Bearer " + caregiverToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("ana@example.com"))
+                .andExpect(jsonPath("$.role").value("CAREGIVER"));
+    }
+
+    @Test
+    void rejectsMalformedBearerToken() throws Exception {
+        mockMvc.perform(get("/api/v1/auth/me")
+                        .header("Authorization", "Bearer not-a-jwt"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void rejectsDuplicateCaregiverProfile() throws Exception {
+        String token = caregiverToken();
+        createCaregiverProfile(token, "Ana Lopes");
+
+        mockMvc.perform(post("/api/v1/caregivers")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "displayName": "Ana Lopes",
+                                  "phoneNumber": "+351 912 345 678",
+                                  "coarseLocation": "Boavista"
+                                }
+                                """))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void rejectsCaregiverProfileCreationForNonCaregiver() throws Exception {
+        mockMvc.perform(post("/api/v1/caregivers")
+                        .header("Authorization", "Bearer " + tokenFor("provider@example.com"))
+                        .contentType(APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "displayName": "Not A Caregiver",
+                                  "phoneNumber": "+351 912 345 678",
+                                  "coarseLocation": "Boavista"
+                                }
+                                """))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void providerWithoutOrganisationCannotListOrUpdateServices() throws Exception {
+        User orphanProvider = userRepository.save(new User(
+                "orphan-provider@example.com",
+                passwordEncoder.encode("password"),
+                UserRole.PROVIDER
+        ));
+        String orphanToken = tokenFor(orphanProvider.getEmail());
+        SupportService service = supportServiceRepository.findAll().stream()
+                .filter(item -> item.getName().equals("Test Pharmacy"))
+                .findFirst()
+                .orElseThrow();
+
+        mockMvc.perform(get("/api/v1/services/provider/me")
+                        .header("Authorization", "Bearer " + orphanToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(patch("/api/v1/services/" + service.getId() + "/provider-status")
+                        .header("Authorization", "Bearer " + orphanToken)
+                        .contentType(APPLICATION_JSON)
+                        .content("{\"status\":\"OPEN\"}"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/v1/services/provider/me")
+                        .header("Authorization", "Bearer " + caregiverToken()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void providerStatusUpdateKeepsExistingFieldsWhenTheyAreNull() throws Exception {
+        String token = tokenFor("provider@example.com");
+        SupportService service = supportServiceRepository.findAll().stream()
+                .filter(item -> item.getName().equals("Test Pharmacy"))
+                .findFirst()
+                .orElseThrow();
+
+        mockMvc.perform(patch("/api/v1/services/" + service.getId() + "/provider-status")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(APPLICATION_JSON)
+                        .content("{\"status\":\"TEMPORARILY_CLOSED\",\"officialNotice\":\"Original notice\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(patch("/api/v1/services/" + service.getId() + "/provider-status")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(APPLICATION_JSON)
+                        .content("{\"status\":\"CLOSED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currentStatus").value("CLOSED"))
+                .andExpect(jsonPath("$.operatingHours").value("09:00 - 18:00"))
+                .andExpect(jsonPath("$.officialNotice").value("Original notice"));
+    }
+
+    @Test
+    void preventsCrossCaregiverRecipientAndContactAccessUsingOwnProfile() throws Exception {
+        String anaToken = caregiverToken();
+        String anaCaregiverId = createCaregiverProfile(anaToken, "Ana Lopes");
+        String anaRecipientId = createRecipient(anaToken, anaCaregiverId, "Rita", "wheelchair_accessible");
+        String anaContactId = createEmergencyContact(anaToken, anaCaregiverId, "Rita Lopes");
+
+        String brunoToken = tokenFor("bruno@example.com");
+        String brunoCaregiverId = createCaregiverProfile(brunoToken, "Bruno Lopes");
+
+        mockMvc.perform(patch("/api/v1/caregivers/" + brunoCaregiverId + "/recipients/" + anaRecipientId)
+                        .header("Authorization", "Bearer " + brunoToken)
+                        .contentType(APPLICATION_JSON)
+                        .content("""
+                                {"displayName":"Rita","coarseAccessibilityTags":["visual_assistance"]}
+                                """))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(patch("/api/v1/caregivers/" + brunoCaregiverId + "/emergency-contacts/" + anaContactId)
+                        .header("Authorization", "Bearer " + brunoToken)
+                        .contentType(APPLICATION_JSON)
+                        .content("""
+                                {"displayName":"Carlos","phoneNumber":"+351 913 000 999"}
+                                """))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void rejectsBlankAccessibilityTagAndAcceptsLegacyWheelchairAlias() throws Exception {
+        String token = caregiverToken();
+        String caregiverId = createCaregiverProfile(token, "Ana Lopes");
+
+        mockMvc.perform(post("/api/v1/caregivers/" + caregiverId + "/recipients")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(APPLICATION_JSON)
+                        .content("""
+                                {"displayName":"Rita","coarseAccessibilityTags":["   "] }
+                                """))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/v1/caregivers/" + caregiverId + "/recipients")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(APPLICATION_JSON)
+                        .content("""
+                                {"displayName":"Rita","coarseAccessibilityTags":["requires_wheelchair_access"] }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.coarseAccessibilityTags[0]").value("wheelchair_accessible"));
+    }
+
+    private String createCaregiverProfile(String token, String displayName) throws Exception {
+        return mockMvc.perform(post("/api/v1/caregivers")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "displayName": "%s",
+                                  "phoneNumber": "+351 912 345 678",
+                                  "coarseLocation": "Boavista"
+                                }
+                                """.formatted(displayName)))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString()
+                .replaceAll(".*\"id\":\"([^\"]+)\".*", "$1");
+    }
+
+    private String createRecipient(String token, String caregiverId, String displayName, String tag) throws Exception {
+        return mockMvc.perform(post("/api/v1/caregivers/" + caregiverId + "/recipients")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(APPLICATION_JSON)
+                        .content("""
+                                {"displayName":"%s","coarseAccessibilityTags":["%s"]}
+                                """.formatted(displayName, tag)))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString()
+                .replaceAll(".*\"id\":\"([^\"]+)\".*", "$1");
+    }
+
+    private String createEmergencyContact(String token, String caregiverId, String displayName) throws Exception {
+        return mockMvc.perform(post("/api/v1/caregivers/" + caregiverId + "/emergency-contacts")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(APPLICATION_JSON)
+                        .content("""
+                                {"displayName":"%s","phoneNumber":"+351 913 000 111"}
+                                """.formatted(displayName)))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString()
+                .replaceAll(".*\"id\":\"([^\"]+)\".*", "$1");
+    }
+
     private String caregiverToken() throws Exception {
         return tokenFor("ana@example.com");
     }
