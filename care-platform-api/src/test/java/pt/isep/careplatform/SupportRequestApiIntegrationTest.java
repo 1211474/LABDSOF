@@ -1,0 +1,280 @@
+package pt.isep.careplatform;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import pt.isep.careplatform.entity.Caregiver;
+import pt.isep.careplatform.entity.EmergencyContact;
+import pt.isep.careplatform.entity.NotificationOutbox;
+import pt.isep.careplatform.entity.OutboxStatus;
+import pt.isep.careplatform.entity.SupportRequestStatus;
+import pt.isep.careplatform.entity.User;
+import pt.isep.careplatform.entity.UserRole;
+import pt.isep.careplatform.integration.NotificationDeliveryException;
+import pt.isep.careplatform.integration.NotificationDeliveryGateway;
+import pt.isep.careplatform.repository.CaregiverRepository;
+import pt.isep.careplatform.repository.EmergencyContactRepository;
+import pt.isep.careplatform.repository.NotificationDeliveryRepository;
+import pt.isep.careplatform.repository.NotificationOutboxRepository;
+import pt.isep.careplatform.repository.SupportRequestRepository;
+import pt.isep.careplatform.repository.UserRepository;
+import pt.isep.careplatform.service.NotificationOutboxProcessor;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.springframework.http.MediaType.APPLICATION_JSON;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@Import(SupportRequestApiIntegrationTest.MutableClockConfig.class)
+class SupportRequestApiIntegrationTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private CaregiverRepository caregiverRepository;
+
+    @Autowired
+    private EmergencyContactRepository emergencyContactRepository;
+
+    @Autowired
+    private SupportRequestRepository supportRequestRepository;
+
+    @Autowired
+    private NotificationOutboxRepository outboxRepository;
+
+    @Autowired
+    private NotificationDeliveryRepository deliveryRepository;
+
+    @Autowired
+    private PasswordEncoder passwordEncoder;
+
+    @Autowired
+    private NotificationOutboxProcessor processor;
+
+    @Autowired
+    private MutableClock clock;
+
+    @MockBean
+    private NotificationDeliveryGateway gateway;
+
+    private UUID anaContactId;
+    private UUID brunoContactId;
+
+    @BeforeEach
+    void setUp() {
+        outboxRepository.deleteAll();
+        supportRequestRepository.deleteAll();
+        deliveryRepository.deleteAll();
+        emergencyContactRepository.deleteAll();
+        caregiverRepository.deleteAll();
+        userRepository.deleteAll();
+
+        clock.setInstant(Instant.parse("2026-11-30T10:00:00Z"));
+
+        User ana = userRepository.save(new User("ana@example.com", passwordEncoder.encode("password"), UserRole.CAREGIVER));
+        Caregiver anaCaregiver = caregiverRepository.save(
+                new Caregiver(ana, "Ana Silva", "+351910000001", "Boavista"));
+        anaContactId = emergencyContactRepository.save(
+                new EmergencyContact(anaCaregiver, "João", "+351910000002", "Irmão")).getId();
+
+        User bruno = userRepository.save(new User("bruno@example.com", passwordEncoder.encode("password"), UserRole.CAREGIVER));
+        Caregiver brunoCaregiver = caregiverRepository.save(
+                new Caregiver(bruno, "Bruno Silva", "+351910000003", "Campanhã"));
+        brunoContactId = emergencyContactRepository.save(
+                new EmergencyContact(brunoCaregiver, "Rita", "+351910000004", "Prima")).getId();
+    }
+
+    @Test
+    void createsRequestWithOutboxAndExposesDeliveryStatus() throws Exception {
+        String token = tokenFor("ana@example.com");
+
+        String id = createSupportRequest(token, anaContactId);
+
+        assertThat(supportRequestRepository.count()).isEqualTo(1);
+        assertThat(outboxRepository.count()).isEqualTo(1);
+        assertThat(deliveryRepository.count()).isZero();
+
+        mockMvc.perform(get("/api/v1/support-requests/" + id)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(id))
+                .andExpect(jsonPath("$.status").value("CREATED"))
+                .andExpect(jsonPath("$.notification.status").value("PENDING"))
+                .andExpect(jsonPath("$.notification.attempts").value(0));
+
+        NotificationOutbox outbox = outboxRepository.findBySupportRequest_Id(UUID.fromString(id)).orElseThrow();
+        processor.processDue();
+
+        mockMvc.perform(get("/api/v1/support-requests/" + id)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("NOTIFIED"))
+                .andExpect(jsonPath("$.notification.status").value("SENT"))
+                .andExpect(jsonPath("$.notification.attempts").value(1))
+                .andExpect(jsonPath("$.notification.deliveredAt").exists());
+
+        verify(gateway).deliver(outbox.getDeliveryKey(), outbox.getDestination(), outbox.getMessage());
+
+        processor.processDue();
+        verify(gateway, times(1)).deliver(any(), any(), any());
+    }
+
+    @Test
+    void surfacesBoundedFailureAndLastErrorThroughTheApi() throws Exception {
+        doThrow(new NotificationDeliveryException("provider down"))
+                .when(gateway).deliver(any(), any(), any());
+        String token = tokenFor("ana@example.com");
+        String id = createSupportRequest(token, anaContactId);
+
+        NotificationOutbox outbox = outboxRepository.findBySupportRequest_Id(UUID.fromString(id)).orElseThrow();
+        for (int attempt = 0; attempt < 3; attempt++) {
+            clock.setInstant(outbox.getNextAttemptAt());
+            processor.processDue();
+            outbox = outboxRepository.findBySupportRequest_Id(UUID.fromString(id)).orElseThrow();
+        }
+
+        mockMvc.perform(get("/api/v1/support-requests/" + id)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("NOTIFICATION_FAILED"))
+                .andExpect(jsonPath("$.notification.status").value("PERMANENTLY_FAILED"))
+                .andExpect(jsonPath("$.notification.attempts").value(3))
+                .andExpect(jsonPath("$.notification.lastError").value("provider down"));
+
+        assertThat(outbox.getStatus()).isEqualTo(OutboxStatus.PERMANENTLY_FAILED);
+        assertThat(supportRequestRepository.findById(UUID.fromString(id)).orElseThrow().getStatus())
+                .isEqualTo(SupportRequestStatus.NOTIFICATION_FAILED);
+        verify(gateway, times(3)).deliver(any(), any(), any());
+        assertThat(deliveryRepository.count()).isZero();
+    }
+
+    @Test
+    void preventsAccessToAnotherCaregiversRequestAndContact() throws Exception {
+        String anaToken = tokenFor("ana@example.com");
+        String brunoToken = tokenFor("bruno@example.com");
+        String id = createSupportRequest(anaToken, anaContactId);
+
+        mockMvc.perform(get("/api/v1/support-requests/" + id)
+                        .header("Authorization", "Bearer " + brunoToken))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(get("/api/v1/support-requests/" + id))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/v1/support-requests")
+                        .header("Authorization", "Bearer " + anaToken)
+                        .contentType(APPLICATION_JSON)
+                        .content(requestJson(brunoContactId)))
+                .andExpect(status().isNotFound());
+
+        assertThat(supportRequestRepository.count()).isEqualTo(1);
+    }
+
+    private String createSupportRequest(String token, UUID contactId) throws Exception {
+        String body = mockMvc.perform(post("/api/v1/support-requests")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(APPLICATION_JSON)
+                        .content(requestJson(contactId)))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        return objectMapper.readTree(body).get("id").asText();
+    }
+
+    private String requestJson(UUID contactId) {
+        return """
+                {
+                  "recipientContactId": "%s",
+                  "taskCategory": "PHARMACY_PICKUP",
+                  "coarseLocation": "Boavista",
+                  "neededAt": "2026-12-01T10:00:00Z"
+                }
+                """.formatted(contactId);
+    }
+
+    private String tokenFor(String email) throws Exception {
+        String body = mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(APPLICATION_JSON)
+                        .content("""
+                                {"email":"%s","password":"password"}
+                                """.formatted(email)))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        return objectMapper.readTree(body).get("token").asText();
+    }
+
+    @TestConfiguration
+    static class MutableClockConfig {
+
+        @Bean
+        @Primary
+        MutableClock mutableClock() {
+            return new MutableClock(Instant.parse("2026-11-30T10:00:00Z"));
+        }
+    }
+
+    static final class MutableClock extends Clock {
+
+        private Instant instant;
+        private final ZoneId zone = ZoneOffset.UTC;
+
+        private MutableClock(Instant instant) {
+            this.instant = instant;
+        }
+
+        void setInstant(Instant instant) {
+            this.instant = instant;
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return zone;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return instant;
+        }
+    }
+}

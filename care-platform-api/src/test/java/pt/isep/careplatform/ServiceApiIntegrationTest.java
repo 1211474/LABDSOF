@@ -19,6 +19,9 @@ import pt.isep.careplatform.repository.SupportServiceRepository;
 import pt.isep.careplatform.repository.CareRecipientRepository;
 import pt.isep.careplatform.repository.CaregiverRepository;
 import pt.isep.careplatform.repository.EmergencyContactRepository;
+import pt.isep.careplatform.repository.NotificationDeliveryRepository;
+import pt.isep.careplatform.repository.NotificationOutboxRepository;
+import pt.isep.careplatform.repository.SupportRequestRepository;
 import pt.isep.careplatform.repository.UserRepository;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -60,12 +63,24 @@ class ServiceApiIntegrationTest {
     private EmergencyContactRepository emergencyContactRepository;
 
     @Autowired
+    private NotificationOutboxRepository notificationOutboxRepository;
+
+    @Autowired
+    private SupportRequestRepository supportRequestRepository;
+
+    @Autowired
+    private NotificationDeliveryRepository notificationDeliveryRepository;
+
+    @Autowired
     private PasswordEncoder passwordEncoder;
 
     private UUID unverifiedOrganisationId;
 
     @BeforeEach
     void setUp() {
+        notificationOutboxRepository.deleteAll();
+        supportRequestRepository.deleteAll();
+        notificationDeliveryRepository.deleteAll();
         emergencyContactRepository.deleteAll();
         careRecipientRepository.deleteAll();
         caregiverRepository.deleteAll();

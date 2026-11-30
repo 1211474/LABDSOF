@@ -260,6 +260,39 @@ Gemini. Do the same for `POSTGRES_PASSWORD` and any other deployment credential;
 `docker-compose.yml` and `.env.example` are local-development defaults only. If a key is ever
 exposed, revoke and rotate it in Google AI Studio immediately.
 
+## Support-request notifications (US14)
+
+Support requests are created with their notification outbox row in the same database transaction:
+
+```bash
+curl -X POST http://localhost:8080/api/v1/support-requests \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <caregiver-token>" \
+  -d '{"recipientContactId":"<backup-contact-id>","taskCategory":"PHARMACY_PICKUP","coarseLocation":"Boavista","neededAt":"2026-12-01T10:00:00Z"}'
+```
+
+`GET /api/v1/support-requests/{id}` returns the request status and its notification status
+(`PENDING`, `SENT` or `PERMANENTLY_FAILED`), attempt count, last error and delivery timestamp. Only
+the owning caregiver can read a request.
+
+The background poller retries failed deliveries with exponential backoff, stops after the bounded
+attempt limit, and records a stable delivery key. The delivery gateway is idempotent for that key, so
+a retry or a redelivered outbox row never creates a duplicate notification. Once all attempts are
+exhausted, the request is marked `NOTIFICATION_FAILED` and the API explicitly surfaces the
+`PERMANENTLY_FAILED` notification status and last error. Messages contain only coarse, non-sensitive
+task details; destination and message content are never logged.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `NOTIFICATION_WORKER_ENABLED` | `true` | Enables the polling worker. |
+| `NOTIFICATION_POLL_MS` | `5000` | Delay between polls. |
+| `NOTIFICATION_MAX_ATTEMPTS` | `3` | Bounded delivery attempts. |
+| `NOTIFICATION_BACKOFF_MS` | `30000` | Base backoff, doubled after each failed attempt. |
+
+The current gateway is an internal, durable idempotency ledger. It can be replaced by a real
+SMS/email/push provider without changing the outbox contract, provided that provider also deduplicates
+on the delivery key.
+
 ## Run the tests
 
 ## GitHub environments and Pages
