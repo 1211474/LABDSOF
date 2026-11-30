@@ -952,7 +952,8 @@ And displays a clear disclaimer: "Real-time availability is not guaranteed. Plea
 Given the caregiver needs assistance with a care task,
 When they create and send a request specifying WHAT, WHERE, and WHEN to a backup contact (e.g., family member/neighbor),
 Then the recipient receives a notification containing minimal required information,
-And the notification is retried if delivery fails, without creating duplicates.
+And the notification is retried if delivery fails, without creating duplicates,
+And if every bounded attempt fails, the caregiver sees an explicit failed-notification status with the last delivery error.
 ```
 
 ### US15 / US16: Verify provider and update service status

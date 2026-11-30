@@ -1,0 +1,196 @@
+package pt.isep.careplatform.service;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import pt.isep.careplatform.config.NotificationProperties;
+import pt.isep.careplatform.entity.Caregiver;
+import pt.isep.careplatform.entity.EmergencyContact;
+import pt.isep.careplatform.entity.NotificationOutbox;
+import pt.isep.careplatform.entity.OutboxStatus;
+import pt.isep.careplatform.entity.SupportRequest;
+import pt.isep.careplatform.entity.SupportRequestStatus;
+import pt.isep.careplatform.entity.SupportTaskCategory;
+import pt.isep.careplatform.entity.User;
+import pt.isep.careplatform.entity.UserRole;
+import pt.isep.careplatform.integration.NotificationDeliveryException;
+import pt.isep.careplatform.integration.NotificationDeliveryGateway;
+import pt.isep.careplatform.repository.NotificationOutboxRepository;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class NotificationOutboxProcessorTest {
+
+    @Mock
+    private NotificationOutboxRepository outboxRepository;
+
+    @Mock
+    private NotificationDeliveryGateway gateway;
+
+    private MutableClock clock;
+    private NotificationOutboxProcessor processor;
+    private NotificationOutbox outbox;
+    private SupportRequest request;
+
+    @BeforeEach
+    void setUp() {
+        clock = new MutableClock(Instant.parse("2026-11-30T10:00:00Z"));
+        NotificationProperties properties = new NotificationProperties(3, 1_000L, 5_000L, false);
+        processor = new NotificationOutboxProcessor(outboxRepository, gateway, properties, clock);
+
+        User user = new User("ana@example.com", "hash", UserRole.CAREGIVER);
+        Caregiver caregiver = new Caregiver(user, "Ana", "+351910000001", "Boavista");
+        EmergencyContact contact = new EmergencyContact(caregiver, "João", "+351910000002", "Irmão");
+        request = new SupportRequest(
+                caregiver,
+                contact,
+                SupportTaskCategory.PHARMACY_PICKUP,
+                "Boavista",
+                Instant.parse("2026-12-01T10:00:00Z"),
+                clock.instant()
+        );
+        outbox = new NotificationOutbox(
+                request,
+                UUID.fromString("11111111-1111-1111-1111-111111111111"),
+                "+351910000002",
+                "Pedido de apoio: PHARMACY_PICKUP em Boavista.",
+                clock.instant()
+        );
+    }
+
+    @Test
+    void deliversDueRowAndDoesNotRedeliverIt() {
+        when(outboxRepository.findByStatusAndNextAttemptAtLessThanEqual(any(), any()))
+                .thenReturn(List.of(outbox));
+
+        processor.processDue();
+
+        assertThat(outbox.getStatus()).isEqualTo(OutboxStatus.SENT);
+        assertThat(outbox.getAttempts()).isEqualTo(1);
+        assertThat(outbox.getDeliveredAt()).isEqualTo(clock.instant());
+        assertThat(request.getStatus()).isEqualTo(SupportRequestStatus.NOTIFIED);
+        verify(gateway).deliver(outbox.getDeliveryKey(), outbox.getDestination(), outbox.getMessage());
+
+        processor.processDue();
+
+        verify(gateway, times(1)).deliver(any(), any(), any());
+    }
+
+    @Test
+    void retriesFailedDeliveryWithBackoffUntilItSucceeds() {
+        doThrow(new NotificationDeliveryException("temporary failure"))
+                .doNothing()
+                .when(gateway)
+                .deliver(any(), any(), any());
+        when(outboxRepository.findByStatusAndNextAttemptAtLessThanEqual(any(), any()))
+                .thenReturn(List.of(outbox));
+
+        processor.processDue();
+
+        assertThat(outbox.getStatus()).isEqualTo(OutboxStatus.PENDING);
+        assertThat(outbox.getAttempts()).isEqualTo(1);
+        assertThat(outbox.getNextAttemptAt()).isEqualTo(clock.instant().plusMillis(1_000));
+        assertThat(outbox.getLastError()).isEqualTo("temporary failure");
+        assertThat(request.getStatus()).isEqualTo(SupportRequestStatus.CREATED);
+
+        clock.setInstant(outbox.getNextAttemptAt());
+        processor.processDue();
+
+        assertThat(outbox.getStatus()).isEqualTo(OutboxStatus.SENT);
+        assertThat(outbox.getAttempts()).isEqualTo(2);
+        assertThat(request.getStatus()).isEqualTo(SupportRequestStatus.NOTIFIED);
+        verify(gateway, times(2)).deliver(any(), any(), any());
+    }
+
+    @Test
+    void retriesRowWhosePreviousAttemptWasClaimedButNotCompleted() {
+        when(outboxRepository.findByStatusAndNextAttemptAtLessThanEqual(any(), any()))
+                .thenReturn(List.of(outbox));
+        outbox.startAttempt(clock.instant());
+
+        processor.processDue();
+
+        assertThat(outbox.getStatus()).isEqualTo(OutboxStatus.SENT);
+        assertThat(outbox.getAttempts()).isEqualTo(2);
+        assertThat(request.getStatus()).isEqualTo(SupportRequestStatus.NOTIFIED);
+        verify(gateway, times(1)).deliver(any(), any(), any());
+    }
+
+    @Test
+    void stopsAfterBoundedAttemptsAndSurfacesPermanentFailure() {
+        doThrow(new NotificationDeliveryException("provider down"))
+                .when(gateway)
+                .deliver(any(), any(), any());
+        when(outboxRepository.findByStatusAndNextAttemptAtLessThanEqual(any(), any()))
+                .thenReturn(List.of(outbox));
+
+        for (int attempt = 0; attempt < 3; attempt++) {
+            processor.processDue();
+            clock.setInstant(outbox.getNextAttemptAt());
+        }
+
+        assertThat(outbox.getStatus()).isEqualTo(OutboxStatus.PERMANENTLY_FAILED);
+        assertThat(outbox.getAttempts()).isEqualTo(3);
+        assertThat(outbox.getLastError()).isEqualTo("provider down");
+        assertThat(request.getStatus()).isEqualTo(SupportRequestStatus.NOTIFICATION_FAILED);
+
+        processor.processDue();
+        verify(gateway, times(3)).deliver(any(), any(), any());
+    }
+
+    @Test
+    void doesNothingWhenNoRowsAreDue() {
+        when(outboxRepository.findByStatusAndNextAttemptAtLessThanEqual(any(), any()))
+                .thenReturn(List.of());
+
+        processor.processDue();
+
+        verify(gateway, never()).deliver(any(), any(), any());
+    }
+
+    private static final class MutableClock extends Clock {
+
+        private Instant instant;
+        private final ZoneId zone = ZoneOffset.UTC;
+
+        private MutableClock(Instant instant) {
+            this.instant = instant;
+        }
+
+        private void setInstant(Instant instant) {
+            this.instant = instant;
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return zone;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return instant;
+        }
+    }
+}
