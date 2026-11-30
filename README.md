@@ -226,9 +226,13 @@ For other questions, Gemini is used only when a key is present:
 | --- | --- | --- |
 | `LLM_ENABLED` | `true` | Master switch for model calls. |
 | `LLM_API_KEY` | empty | Google AI Studio API key. Empty key disables Gemini. |
-| `LLM_MODEL` | `gemini-3.6-flash` | Model name passed to `generateContent`. |
+| `LLM_MODEL` | `gemini-3.1-flash-lite` | Model name passed to `generateContent`. |
 | `LLM_BASE_URL` | `https://generativelanguage.googleapis.com` | API origin. |
-| `LLM_TIMEOUT_MS` | `5000` | Read timeout for the provider call. |
+| `LLM_TIMEOUT_MS` | `20000` | Read timeout for the provider call. |
+
+The default uses the lite flash model because larger flash models can return `503 UNAVAILABLE`
+under high demand; the longer timeout also accommodates slower responses. If a call fails or times
+out, the assistant falls back to its grounded deterministic answer.
 
 Put the key in `LLM_API_KEY` (for example in a `.env` file used by `docker compose`) — it is sent in
 the `x-goog-api-key` header and is never logged or returned to the frontend.
