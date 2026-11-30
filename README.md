@@ -13,8 +13,6 @@ docker compose up --build
 
 Open <http://localhost:3000>.
 
-Replace the path if the project is in a different directory.
-
 Application URLs:
 
 - Frontend: <http://localhost:3000>
@@ -64,240 +62,25 @@ npm run dev
 
 The frontend runs at <http://localhost:5173> and proxies `/api/v1/ai` to port 8081 and other `/api` calls to port 8080.
 
-## Standard service search (US05)
-
-The Care Platform API provides the caregiver's standard search and filter fallback:
-
-```bash
-curl 'http://localhost:8080/api/v1/services?type=PHARMACY&coarseLocation=Boavista'
-```
-
-Both `type` and `coarseLocation` are optional. Results are ordered by service name within
-the selected filters and include the service `source`, verification state, location, status,
-and `lastUpdated` timestamp. The frontend displays these trust signals and a phone contact
-action for each result.
-
-## Plain-language service navigation (US06)
-
-The Support Assistant Service accepts a caregiver's question in plain language and translates it
-into a service search over the Care Platform directory. The parser recognises Portuguese and
-English service keywords, accent-insensitive locations, and open/closed intent.
-
-```bash
-curl -X POST http://localhost:8081/api/v1/ai/navigate \
-  -H "Content-Type: application/json" \
-  -d '{"query":"farmácias abertas perto da Boavista"}'
-```
-
-The response contains a readable `answer`, the matching `services`, a `limitations` list and an
-`isFallback` flag. Only services published by verified organisations are returned; services from
-unverified organisations are excluded. For example:
-
-```json
-{
-  "answer": "Encontrei 1 resultado para farmácias com estado aberto perto de Boavista. Farmácia da Boavista (Boavista; estado: aberto; horário: 08:00 - 22:00; telefone: +351220000001). Confirme sempre a disponibilidade por telefone antes de se deslocar.",
-  "services": [
-    {
-      "type": "PHARMACY",
-      "coarseLocation": "Boavista",
-      "currentStatus": "OPEN"
-    }
-  ],
-  "isFallback": true,
-  "limitations": [
-    "A disponibilidade em tempo real não é garantida. Confirme sempre diretamente com a instituição."
-  ]
-}
-```
-
-The keyword answer is always available as a fallback. When a Gemini API key is configured (see
-US08 below), Gemini may produce the wording instead; otherwise the endpoint runs entirely without
-AI credentials. If the Care Platform API is unavailable, the endpoint returns `503` with a
-`fallbackUrl` pointing to the standard service search. If the assistant is unavailable, returns an
-invalid response, or takes longer than eight seconds, the frontend shows an error and links to the
-standard search; it does not display a previous answer as a new result.
-
-## Contact a service (US11)
-
-Each service result, including results from the assistant, provides a telephone link when a contact
-number is available. The link opens the device's calling application, and the notice beside it
-reminds caregivers to confirm availability directly. If no number is available, no call link is shown.
-
-## Verify provider organisations (US15)
-
-Only a `PLATFORM_ADMIN` can change an organisation's verification status. To create the initial
-administrator, set both `PLATFORM_ADMIN_EMAIL` and `PLATFORM_ADMIN_PASSWORD` in the untracked local
-`.env` file or deployment secret store, then start the Care Platform API. The bootstrap creates the
-account only if that email is absent; if it already belongs to a non-admin, startup fails instead
-of changing its role. Once created, remove the bootstrap values from the environment. This is a
-bootstrap mechanism, not a public admin-registration endpoint.
-
-After signing in as an administrator, the frontend shows a **Verificação de organizações** panel
-for all registered organisations. Admins can update an organisation's
-public email, telephone number, website and coarse location there. These details are returned in
-public service responses and shown to all users only while the organisation is verified. Revoking
-verification immediately hides them from public responses; administrators can still review and edit
-them through an admin-only endpoint. Exact street addresses are not stored; opening hours and
-service-specific contact numbers remain on each service. The verify/revoke and edit operations call
-the Care Platform API, which remains the authoritative authorization check:
-
-The admin panel reads organisation details from the protected
-`GET /api/v1/admin/organisations` endpoint. Public service responses return organisation contact
-fields as `null` until the organisation is verified.
-
-```bash
-curl -X PUT http://localhost:8080/api/v1/admin/organisations/<organisation-id>/verification \
-  -H "Authorization: Bearer <platform-admin-token>" \
-  -H "Content-Type: application/json" \
-  -d '{"verified":true}'
-```
-
-Set `verified` to `false` to revoke verification. The response includes the organisation's
-verification state and `verifiedAt` timestamp (null after revocation). Repeating the same request
-does not change that timestamp. Update the public details with an admin-only `PATCH` request:
-
-```bash
-curl -X PATCH http://localhost:8080/api/v1/admin/organisations/<organisation-id> \
-  -H "Authorization: Bearer <platform-admin-token>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "officialEmail":"contact@example.org",
-    "officialPhone":"+351 220 000 000",
-    "website":"https://example.org",
-    "coarseLocation":"Boavista"
-  }'
-```
-
-Omitted or `null` fields are unchanged; an empty string clears an optional field. Public service
-results expose the verification state and the organisation's public contact details. The
-provider-to-organisation assignment and status-publishing workflow are outside US15.
-
-## Answer grounding in verified data (US07)
-
-Before any answer text is produced, the navigator runs a grounding step over the application
-records:
-
-1. `VerifiedServiceGrounding` reads matching records from the Care Platform API and keeps only
-   records from verified organisations with a recognised service type. Unsupported service types
-   and unverified organisations are dropped.
-2. Each remaining record is projected onto `GroundedService`, an explicit allowlist of fields:
-   `id`, `name`, `type`, `coarseLocation`, `operatingHours`, `currentStatus`, `contactPhone`,
-   `verified`, `lastUpdated` and `source`. Internal fields such as `organisationId` never leave
-   the grounding layer.
-3. The readable answer and the returned `services` are built only from those projected records.
-   Unknown statuses are labelled `desconhecido`; no availability is claimed beyond the stored
-   `currentStatus`, and the answer always asks the caregiver to confirm by phone.
-
-Every response includes `sourceContext` with the provenance, retrieval time, allowlisted fields
-and number of grounded records:
-
-```json
-{
-  "sourceContext": {
-    "source": "Diretório de serviços verificado da plataforma",
-    "retrievedAt": "2026-11-17T10:00:00Z",
-    "allowedFields": ["id", "name", "type", "coarseLocation", "operatingHours", "currentStatus", "contactPhone", "verified", "lastUpdated", "source"],
-    "recordCount": 1
-  }
-}
-```
-
-The UI shows this source line and each result's last-update date.
-
-## AI guardrails and Gemini integration (US08)
-
-The Support Assistant Service now has both an **input guardrail** and an **output guardrail** around
-the model call. Medical diagnoses, prescriptions, treatment advice and emergencies are refused
-before any directory lookup or model request is made:
-
-```bash
-curl -X POST http://localhost:8081/api/v1/ai/navigate \
-  -H "Content-Type: application/json" \
-  -d '{"query":"tenho dor no peito, preciso de uma ambulância"}'
-```
-
-The response has no service results and contains a `refusal` object with the category and the
-human contacts to call (`112` and SNS 24 `808 24 24 24`). The UI renders those as `tel:` links and
-keeps the same source context and limitation notices as a normal answer.
-
-For other questions, Gemini is used only when a key is present:
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `LLM_ENABLED` | `true` | Master switch for model calls. |
-| `LLM_API_KEY` | empty | Google AI Studio API key. Empty key disables Gemini. |
-| `LLM_MODEL` | `gemini-3.1-flash-lite` | Model name passed to `generateContent`. |
-| `LLM_BASE_URL` | `https://generativelanguage.googleapis.com` | API origin. |
-| `LLM_TIMEOUT_MS` | `20000` | Read timeout for the provider call. |
-
-The default uses the lite flash model because larger flash models can return `503 UNAVAILABLE`
-under high demand; the longer timeout also accommodates slower responses. If a call fails or times
-out, the assistant falls back to its grounded deterministic answer.
-
-Put the key in `LLM_API_KEY` (for example in a `.env` file used by `docker compose`) — it is sent in
-the `x-goog-api-key` header and is never logged or returned to the frontend.
-
-The model receives only public, operational service facts: name, type, coarse location, opening
-hours, stored status and last-updated timestamp. Service IDs, telephone numbers, care-profile
-data and any other personal fields never leave the system boundary. The generated text is then
-validated: it must mention a grounded service, must not contain a telephone number or medical
-advice, and must not invent its own source line. If validation fails, the provider is unavailable,
-or no key is configured, the deterministic grounded answer is returned with `isFallback: true`.
-Every response still includes `sourceContext`, `limitations` and a Call/Contact action.
-
-### Secrets and local API key setup
-
-Nothing secret is committed. `.env` is gitignored; `.env.example` is the template. To use Gemini
-locally:
-
-1. Create an API key at <https://aistudio.google.com/apikey> (Google AI Studio).
-2. Edit the local `.env` file and set `LLM_API_KEY=AIza...`.
-3. Restart the assistant: `docker compose up -d --build` (or
-   `docker compose restart support-assistant-service` if the container already exists).
-4. Check the grounded answer with the `/api/v1/ai/navigate` curl above. `isFallback: false` means
-   Gemini produced the wording; `true` means the deterministic fallback was used.
-
-Leaving `LLM_API_KEY` empty is fine: the assistant then serves only grounded deterministic answers,
-which is what CI does. For GitHub, store `LLM_API_KEY` under **Settings > Secrets and variables >
-Actions** (or in the `staging`/`production` environments) if a deployed instance should use
-Gemini. Do the same for `POSTGRES_PASSWORD` and any other deployment credential; the passwords in
-`docker-compose.yml` and `.env.example` are local-development defaults only. If a key is ever
-exposed, revoke and rotate it in Google AI Studio immediately.
-
-## Support-request notifications (US14)
-
-Support requests are created with their notification outbox row in the same database transaction:
-
-```bash
-curl -X POST http://localhost:8080/api/v1/support-requests \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer <caregiver-token>" \
-  -d '{"recipientContactId":"<backup-contact-id>","taskCategory":"PHARMACY_PICKUP","coarseLocation":"Boavista","neededAt":"2026-12-01T10:00:00Z"}'
-```
-
-`GET /api/v1/support-requests/{id}` returns the request status and its notification status
-(`PENDING`, `SENT` or `PERMANENTLY_FAILED`), attempt count, last error and delivery timestamp. Only
-the owning caregiver can read a request.
-
-The background poller retries failed deliveries with exponential backoff, stops after the bounded
-attempt limit, and records a stable delivery key. The delivery gateway is idempotent for that key, so
-a retry or a redelivered outbox row never creates a duplicate notification. Once all attempts are
-exhausted, the request is marked `NOTIFICATION_FAILED` and the API explicitly surfaces the
-`PERMANENTLY_FAILED` notification status and last error. Messages contain only coarse, non-sensitive
-task details; destination and message content are never logged.
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `NOTIFICATION_WORKER_ENABLED` | `true` | Enables the polling worker. |
-| `NOTIFICATION_POLL_MS` | `5000` | Delay between polls. |
-| `NOTIFICATION_MAX_ATTEMPTS` | `3` | Bounded delivery attempts. |
-| `NOTIFICATION_BACKOFF_MS` | `30000` | Base backoff, doubled after each failed attempt. |
-
-The current gateway is an internal, durable idempotency ledger. It can be replaced by a real
-SMS/email/push provider without changing the outbox contract, provided that provider also deduplicates
-on the delivery key.
-
 ## Run the tests
+
+Backend:
+
+```bash
+mvn -f care-platform-api/pom.xml verify
+mvn -f support-assistant-service/pom.xml verify
+```
+
+Frontend:
+
+```bash
+cd frontend
+npm ci
+npm test
+npm run build
+```
+
+JaCoCo reports are generated at `care-platform-api/target/site/jacoco/index.html` and `support-assistant-service/target/site/jacoco/index.html`.
 
 ## GitHub environments and Pages
 
@@ -322,21 +105,3 @@ Before the first Pages deployment, enable **Settings > Pages > Build and deploym
 Actions**. GitHub Pages provides one site per repository, so pushes to `staging` and `main`
 will deploy to the same Pages URL. The GitHub environment records which branch supplied the
 deployment, but branch builds cannot have simultaneous URLs in this repository configuration.
-
-Backend:
-
-```bash
-mvn -f care-platform-api/pom.xml verify
-mvn -f support-assistant-service/pom.xml verify
-```
-
-Frontend:
-
-```bash
-cd frontend
-npm ci
-npm test
-npm run build
-```
-
-JaCoCo reports are generated at `care-platform-api/target/site/jacoco/index.html` and `support-assistant-service/target/site/jacoco/index.html`.
