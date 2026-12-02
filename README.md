@@ -293,6 +293,45 @@ The current gateway is an internal, durable idempotency ledger. It can be replac
 SMS/email/push provider without changing the outbox contract, provided that provider also deduplicates
 on the delivery key.
 
+## Failure handling and degraded operation (US38)
+
+The system is designed to degrade safely rather than fail hard, per ADR-011:
+
+- **Support Assistant Service / LLM provider unavailable.** `GeminiLlmProvider` uses a bounded
+  timeout (`LLM_TIMEOUT_MS`, default 5s) and a single attempt (no retries, since the call has no
+  side effects to duplicate). If it fails or returns an ungrounded answer, `AiNavigatorService`
+  falls back to a deterministic answer built directly from the verified directory records
+  (`isFallback: true`) instead of hanging or inventing an answer.
+- **Care Platform API unavailable from the assistant's perspective.** If the Support Assistant
+  Service cannot reach the Care Platform API, it throws an explicit `AssistantUnavailableException`,
+  which `AssistantExceptionHandler` turns into `503 Service Unavailable` with a body naming the
+  problem and a `fallbackUrl` pointing at the standard `/api/v1/services` search. The frontend
+  shows this as a clear error with a link to the normal search, and the core search section keeps
+  working regardless of assistant state — searching for a service never depends on the AI being up.
+- **Notification delivery failure (support requests).** Covered separately in
+  [Support-request notifications (US14)](#support-request-notifications-us14): bounded retries with
+  backoff, and a durable delivery key so a retried or redelivered outbox row never sends a duplicate
+  notification.
+
+### Demonstrating the Support Assistant Service outage scenario
+
+This is the one failure scenario wired into CI (`smoke-test` job) and the `verify-app` skill, so
+it is checked on every push, not just described here:
+
+```bash
+docker compose stop support-assistant-service
+
+# Core search still works.
+curl -fsS "http://localhost:3000/api/v1/services?type=PHARMACY&coarseLocation=Boavista"
+
+# AI navigation fails fast with an explicit 5xx instead of hanging.
+curl -i -X POST http://localhost:3000/api/v1/ai/navigate \
+  -H "Content-Type: application/json" \
+  -d '{"query":"pharmacies near Boavista"}'
+
+docker compose start support-assistant-service
+```
+
 ## Run the tests
 
 ## GitHub environments and Pages

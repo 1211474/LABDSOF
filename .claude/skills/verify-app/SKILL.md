@@ -53,7 +53,32 @@ For a change to a specific feature (e.g. auth, support requests, emergency conta
 relevant request here too — log in via `POST /api/v1/auth/login`, then call the endpoint the
 change actually touches, instead of only running the generic checks above.
 
-## 3. On failure
+## 3. Demonstrate graceful degradation (US38)
+
+Stop the optional AI component and confirm the core platform keeps working — this is the
+failure scenario mirrored in the CI `smoke-test` job:
+
+```bash
+docker compose stop support-assistant-service
+
+# Core search must be unaffected by the AI outage.
+curl -fsS "http://localhost:8080/api/v1/services?type=PHARMACY&coarseLocation=Boavista" -o /tmp/services-degraded.json
+curl -fsS "http://localhost:3000/api/v1/services?type=PHARMACY&coarseLocation=Boavista" -o /tmp/proxied-services-degraded.json
+grep -q "PHARMACY" /tmp/proxied-services-degraded.json
+
+# AI navigation must fail fast with an explicit 5xx, not hang.
+curl -s -o /tmp/ai-degraded.json -w '%{http_code}\n' --max-time 10 \
+  -X POST http://localhost:3000/api/v1/ai/navigate \
+  -H "Content-Type: application/json" \
+  -d '{"query":"pharmacies near Boavista"}'
+
+docker compose start support-assistant-service
+```
+
+See `README.md` ("Failure handling and degraded operation (US38)") for how this maps to
+ADR-011's failure scenarios.
+
+## 4. On failure
 
 ```bash
 docker compose logs --no-color
@@ -62,7 +87,7 @@ docker compose logs --no-color
 Read the failing service's log before changing anything — most failures here are a stale
 build (`--build` not picking up a change) or a genuine wiring bug, not flakiness.
 
-## 4. Tear down
+## 5. Tear down
 
 ```bash
 docker compose down -v
