@@ -952,7 +952,8 @@ And displays a clear disclaimer: "Real-time availability is not guaranteed. Plea
 Given the caregiver needs assistance with a care task,
 When they create and send a request specifying WHAT, WHERE, and WHEN to a backup contact (e.g., family member/neighbor),
 Then the recipient receives a notification containing minimal required information,
-And the notification is retried if delivery fails, without creating duplicates.
+And the notification is retried if delivery fails, without creating duplicates,
+And if every bounded attempt fails, the caregiver sees an explicit failed-notification status with the last delivery error.
 ```
 
 ### US15 / US16: Verify provider and update service status
@@ -962,6 +963,27 @@ Given the coordinator belongs to a verified service provider organisation and is
 When they update operating status, schedules, or notices for their service and click "Save",
 Then the update must be completed and publicly reflected in less than 1 minute,
 And the status must be marked with an "Official Status" badge.
+```
+
+### US36: Integration tests of the main flows
+
+```gherkin
+Given the application is started with the same configuration used for integration and smoke tests,
+When a caregiver searches for and opens a service,
+Then the public search, service detail, trust metadata and call/contact data must come from the Care Platform API.
+
+Given the Care Platform API exposes a support request flow,
+When an authenticated caregiver creates a support request for a backup contact,
+Then the request and its transactional outbox notification must be committed together,
+And unauthorized or cross-caregiver access must be rejected by the backend.
+
+Given a provider belongs to a verified organisation,
+When the provider updates a service status,
+Then the change must be visible through the public API and marked as official.
+
+Given the main flows are exercised through Docker Compose,
+When the CI pipeline runs the smoke test,
+Then the public search, AI fallback, frontend proxy and backend health/metrics checks must pass.
 ```
 
 # Release Plan

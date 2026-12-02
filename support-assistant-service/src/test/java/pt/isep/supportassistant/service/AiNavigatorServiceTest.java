@@ -191,6 +191,20 @@ class AiNavigatorServiceTest {
     }
 
     @Test
+    void ranksAndLabelsNullStatusLastAndUnknown() {
+        CareServiceDto open = service("Farmácia Aberta", "PHARMACY", "Boavista", "OPEN");
+        CareServiceDto nullStatus = service("Farmácia Sem Estado", "PHARMACY", "Boavista", null);
+
+        when(carePlatformClient.fetchServices(eq("PHARMACY"), isNull()))
+                .thenReturn(List.of(nullStatus, open));
+
+        AiNavigateResponse response = aiNavigatorService.navigate("farmácias na Boavista");
+
+        assertThat(response.services()).containsExactly(grounded(open), grounded(nullStatus));
+        assertThat(response.answer()).contains("estado: desconhecido");
+    }
+
+    @Test
     void returnsAllServicesWhenNoIntentIsRecognised() {
         CareServiceDto pharmacy = service("A Farmácia", "PHARMACY", "Boavista", "OPEN");
         CareServiceDto dayCentre = service("B Centro de Dia", "DAY_CENTRE", "Campanhã", "OPEN");

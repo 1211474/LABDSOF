@@ -92,6 +92,13 @@ class AssistantQueryParserTest {
     }
 
     @Test
+    void limitsAndFormatsLongUnknownProximityLocation() {
+        AssistantQuery query = parser.parse("pharmacies near rua das flores do norte");
+
+        assertThat(query.location()).isEqualTo("Rua das Flores do");
+    }
+
+    @Test
     void doesNotTreatGenericHomeReferencesAsLocation() {
         AssistantQuery query = parser.parse("farmácias perto de casa");
 
