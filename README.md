@@ -82,6 +82,27 @@ curl -i -X POST http://localhost:3000/api/v1/ai/navigate \
 docker compose start support-assistant-service
 ```
 
+## Service information enrichment (US39/US40)
+
+Service listings are enriched from a second, independent source beyond provider-submitted
+updates: [dados.gov.pt](https://dados.gov.pt), Portugal's open data portal, via its CKAN API —
+see `docs/US39-external-data-source-spike.md` and ADR-013 in `docs/geral.md` for why. The sync
+is off by default in practice: it only runs against the live catalogue once
+`EXTERNAL_DATA_RESOURCE_ID` is set, the same way an empty `LLM_API_KEY` leaves Gemini disabled.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `EXTERNAL_DATA_ENABLED` | `true` | Master switch for the sync job. |
+| `EXTERNAL_DATA_BASE_URL` | `https://dados.gov.pt` | CKAN portal origin. |
+| `EXTERNAL_DATA_RESOURCE_ID` | empty | CKAN resource id to sync. Empty disables the sync. |
+| `EXTERNAL_DATA_ORGANISATION_ID` | seeded "Registo Nacional de Farmácias" organisation | Dedicated, unverified organisation that anchors synced rows — never a real provider's. |
+| `EXTERNAL_DATA_SERVICE_TYPE` | `PHARMACY` | `ServiceType` assigned to synced rows. |
+| `EXTERNAL_DATA_POLL_MS` | `3600000` (1h) | Sync interval; open-data catalogues don't update in real time. |
+| `EXTERNAL_DATA_FIELD_*` | `nome`/`concelho`/`horario`/`telefone`/`_id` | CKAN column → service field mapping; adjust to match the live resource's schema. |
+
+A misconfigured or unreachable source logs and skips the sync run; it never touches existing
+provider data or blocks the core search path (ADR-011).
+
 ## Run the tests
 
 Backend:

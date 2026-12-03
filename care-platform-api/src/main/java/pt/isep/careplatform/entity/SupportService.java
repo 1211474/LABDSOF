@@ -52,6 +52,9 @@ public class SupportService {
     @Column(name = "official_notice", length = 500)
     private String officialNotice;
 
+    @Column(name = "external_id", length = 120)
+    private String externalId;
+
     @Column(name = "last_updated", nullable = false)
     private Instant lastUpdated;
 
@@ -67,6 +70,23 @@ public class SupportService {
             ServiceStatus currentStatus,
             String contactPhone
     ) {
+        this(organisation, name, type, coarseLocation, operatingHours, currentStatus, contactPhone, null);
+    }
+
+    /**
+     * Rows ingested from an external data source (US40) carry an {@code externalId} so a later
+     * sync run can find and update this exact row instead of creating a duplicate.
+     */
+    public SupportService(
+            Organisation organisation,
+            String name,
+            ServiceType type,
+            String coarseLocation,
+            String operatingHours,
+            ServiceStatus currentStatus,
+            String contactPhone,
+            String externalId
+    ) {
         this.organisation = organisation;
         this.name = name;
         this.type = type;
@@ -74,6 +94,7 @@ public class SupportService {
         this.operatingHours = operatingHours;
         this.currentStatus = currentStatus;
         this.contactPhone = contactPhone;
+        this.externalId = externalId;
         this.lastUpdated = Instant.now();
     }
 
@@ -123,10 +144,28 @@ public class SupportService {
         return officialNotice;
     }
 
+    public String getExternalId() {
+        return externalId;
+    }
+
     public void updateStatus(ServiceStatus currentStatus, String operatingHours, String officialNotice) {
         this.currentStatus = currentStatus;
         this.operatingHours = operatingHours;
         this.officialNotice = officialNotice;
+        this.lastUpdated = Instant.now();
+    }
+
+    /**
+     * Refreshes the mutable fields a re-sync from the external source (US40) can change. Never
+     * touches {@code currentStatus}: the external registry is a directory, not a live
+     * open/closed feed, so fabricating a status from it would violate ADR-011's "no invented
+     * availability" rule.
+     */
+    public void applyExternalUpdate(String name, String coarseLocation, String operatingHours, String contactPhone) {
+        this.name = name;
+        this.coarseLocation = coarseLocation;
+        this.operatingHours = operatingHours;
+        this.contactPhone = contactPhone;
         this.lastUpdated = Instant.now();
     }
 

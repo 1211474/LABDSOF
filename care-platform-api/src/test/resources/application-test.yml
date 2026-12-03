@@ -20,3 +20,13 @@ care-platform:
     poll-ms: 5000
     max-attempts: 3
     backoff-ms: 1000
+  external-data:
+    enabled: false
+    base-url: https://dados.gov.pt
+    resource-id: ""
+    organisation-id: 99999999-9999-9999-9999-999999999999
+    service-type: PHARMACY
+    default-coarse-location: Porto
+    poll-ms: 3600000
+    timeout-ms: 2000
+    rows: 50
