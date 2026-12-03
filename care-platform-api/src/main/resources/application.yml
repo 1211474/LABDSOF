@@ -34,6 +34,21 @@ care-platform:
     poll-ms: ${NOTIFICATION_POLL_MS:5000}
     max-attempts: ${NOTIFICATION_MAX_ATTEMPTS:3}
     backoff-ms: ${NOTIFICATION_BACKOFF_MS:30000}
+  external-data:
+    enabled: ${EXTERNAL_DATA_ENABLED:true}
+    base-url: ${EXTERNAL_DATA_BASE_URL:https://dados.gov.pt}
+    resource-id: ${EXTERNAL_DATA_RESOURCE_ID:}
+    organisation-id: ${EXTERNAL_DATA_ORGANISATION_ID:99999999-9999-9999-9999-999999999999}
+    service-type: ${EXTERNAL_DATA_SERVICE_TYPE:PHARMACY}
+    default-coarse-location: ${EXTERNAL_DATA_DEFAULT_LOCATION:Porto}
+    poll-ms: ${EXTERNAL_DATA_POLL_MS:3600000}
+    timeout-ms: ${EXTERNAL_DATA_TIMEOUT_MS:5000}
+    rows: ${EXTERNAL_DATA_ROWS:200}
+    id-field: ${EXTERNAL_DATA_FIELD_ID:_id}
+    name-field: ${EXTERNAL_DATA_FIELD_NAME:nome}
+    location-field: ${EXTERNAL_DATA_FIELD_LOCATION:concelho}
+    hours-field: ${EXTERNAL_DATA_FIELD_HOURS:horario}
+    phone-field: ${EXTERNAL_DATA_FIELD_PHONE:telefone}
 
 management:
   server:
