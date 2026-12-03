@@ -63,6 +63,7 @@ For Claude Code sessions, the equivalent repeatable actions are available as ski
 | AI integration, scope & guardrails | ADR-008, ADR-009, Responsible AI Opportunity Assessment |
 | Privacy, data tiers, retention | ADR-010, Security and Privacy Assessment §2, §5 |
 | Failure handling & resilience | ADR-011 |
+| External data source integration | ADR-013, `docs/US39-external-data-source-spike.md` |
 | Non-functional requirements | Non-Functional Requirements (FURPS+) |
 | Personas & user journeys | Personas, User Journeys |
 | Backlog, epics, release plan | Product Backlog, Epics, Release Plan |
@@ -72,7 +73,6 @@ For Claude Code sessions, the equivalent repeatable actions are available as ski
 - CI (`.github/workflows/ci.yml`) builds, tests, and runs a Docker Compose smoke test for all three components. Both Maven modules already fail `mvn verify` below 80% line coverage (JaCoCo `check`, bound to the `verify` phase); the frontend has no equivalent coverage gate yet.
 - Definition of Done is a written agreement, not fully enforced by tooling yet (required checks on the PR, lint, frontend coverage gate).
 - Service-to-service authentication between the two backend components — see Open Decisions below.
-- External data source for enriching service information beyond provider-submitted updates — see Open Decisions below.
 - Retention/deletion automation (account closure, support-request purge) described in the docs is not yet implemented.
 
 ## Open Decisions (do not resolve unilaterally — track via team discussion / a future ADR)
@@ -92,7 +92,3 @@ The assistant must only ever obtain data the authenticated end user is allowed t
    - *Cons:* weakest model — a long-lived static secret is hard to rotate and dangerous if leaked; doesn't fit Spring Security's token-based model well; not recommended beyond throwaway prototyping.
 
 **Recommendation:** Option 1 for the current scope — no new trust mechanism is needed, and it directly guarantees the assistant inherits the calling user's authorization. Revisit Option 2 if the assistant ever needs to call the Care Platform API outside of a live user request (e.g. a background job).
-
-### External data source for service information enrichment
-
-Which external data source to integrate for enriching service information beyond provider-submitted updates is still undecided. This is an open question for the team — no proposal is made here.
