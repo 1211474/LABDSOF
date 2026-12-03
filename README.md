@@ -5,7 +5,7 @@
 - Docker Engine with Docker Compose v2
 - Or, for local development: JDK 21, Maven 3.9+, Node.js 20+ and PostgreSQL 16
 
-## Run the application with Docker
+## Run and demo the application with Docker (recommended)
 
 ```bash
 docker compose up --build
@@ -84,6 +84,13 @@ JaCoCo reports are generated at `care-platform-api/target/site/jacoco/index.html
 
 ## GitHub environments and Pages
 
+> **Important:** GitHub Pages is static-only. It cannot run either Spring Boot service or
+> PostgreSQL, and it is **not** the supported way to demo this project. Use the Docker Compose
+> stack above instead. A Pages build will show service-loading errors unless `VITE_API_BASE_URL`
+> points to a reachable HTTPS reverse proxy that routes `/api/v1/ai/*` to the Support Assistant
+> Service and other `/api/*` to the Care Platform API. Never put `LLM_API_KEY` or any other
+> secret in a `VITE_*` variable: Vite embeds those values in the public bundle.
+
 The repository includes CI for `main` and `staging`, plus a GitHub Pages workflow that builds
 the frontend for whichever branch is pushed.
 
@@ -96,10 +103,12 @@ Configure these repository or environment variables under **Settings > Environme
 | `production` | `VITE_API_BASE_URL` | Public base URL of the production Care Platform API |
 | `production` | `CORS_ALLOWED_ORIGINS` | GitHub Pages origin for production |
 
-Set the frontend API variable to the public HTTPS origin of the platform API, for example
-`https://api-staging.example.com`. The support assistant base URL must be separate only when it
-is exposed by a different public service. Currently, the frontend sends AI requests to
-`VITE_API_BASE_URL/api/v1/ai/navigate`.
+Set the frontend API variable to a public HTTPS origin that the browser can reach. With the
+current frontend code, all requests use this one origin, including AI requests to
+`VITE_API_BASE_URL/api/v1/ai/navigate`. That origin must therefore be a reverse proxy using the
+same path split as `frontend/nginx.conf`: `/api/v1/ai/*` goes to the Support Assistant Service
+and other `/api/*` calls go to the Care Platform API. A bare Care Platform API URL will not
+serve the assistant endpoint.
 
 Before the first Pages deployment, enable **Settings > Pages > Build and deployment > GitHub
 Actions**. GitHub Pages provides one site per repository, so pushes to `staging` and `main`
