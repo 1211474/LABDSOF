@@ -5,6 +5,7 @@ import {
   assignProviderOrganisation,
   askNavigator,
   createCaregiverProfile,
+  createSupportRequest,
   fetchCaregiverProfile,
   fetchAdminOrganisations,
   fetchAdminProviders,
@@ -66,6 +67,32 @@ const ACCESSIBILITY_TAGS = [
 ]
 
 const ACCESSIBILITY_TAG_LABELS = Object.fromEntries(ACCESSIBILITY_TAGS)
+
+const SUPPORT_TASK_CATEGORIES = [
+  ['PHARMACY_PICKUP', 'Recolha na farmácia'],
+  ['MEAL_PREPARATION', 'Preparação de refeições'],
+  ['COMPANIONSHIP', 'Fazer companhia'],
+  ['TRANSPORT', 'Transporte'],
+  ['OTHER_NON_MEDICAL', 'Outra tarefa não médica']
+]
+
+const SUPPORT_REQUEST_STATUS_LABELS = {
+  CREATED: 'Pedido criado',
+  NOTIFIED: 'Contacto notificado',
+  NOTIFICATION_FAILED: 'Notificação não enviada'
+}
+
+const NOTIFICATION_STATUS_LABELS = {
+  PENDING: 'Notificação pendente',
+  PROCESSING: 'Notificação a ser enviada',
+  SENT: 'Notificação enviada',
+  PERMANENTLY_FAILED: 'Falha no envio da notificação'
+}
+
+function formatLocalDateTime(value) {
+  const localDate = new Date(value.getTime() - value.getTimezoneOffset() * 60_000)
+  return localDate.toISOString().slice(0, 16)
+}
 
 function formatDate(value) {
   if (!value) {
@@ -194,6 +221,13 @@ export default function App() {
   const [editingContactId, setEditingContactId] = useState(null)
   const [contactError, setContactError] = useState('')
   const [contactSuccess, setContactSuccess] = useState('')
+  const [supportTaskCategory, setSupportTaskCategory] = useState('')
+  const [supportLocation, setSupportLocation] = useState('')
+  const [supportNeededAt, setSupportNeededAt] = useState('')
+  const [supportContactId, setSupportContactId] = useState('')
+  const [supportRequestLoading, setSupportRequestLoading] = useState(false)
+  const [supportRequestError, setSupportRequestError] = useState('')
+  const [supportRequestResult, setSupportRequestResult] = useState(null)
   const [services, setServices] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -349,6 +383,8 @@ export default function App() {
       setProfileName(profile.displayName)
       setProfilePhone(profile.phoneNumber)
       setProfileLocation(profile.coarseLocation)
+      setSupportLocation(profile.coarseLocation)
+      setSupportContactId(profile.emergencyContacts?.[0]?.id ?? '')
     } catch (requestError) {
       if (!requestError.message.includes('não encontrado')) {
         setProfileError(requestError.message)
@@ -374,6 +410,28 @@ export default function App() {
     }
   }
 
+  async function handleSupportRequestSubmit(event) {
+    event.preventDefault()
+    setSupportRequestLoading(true)
+    setSupportRequestError('')
+    setSupportRequestResult(null)
+
+    try {
+      const request = await createSupportRequest({
+        recipientContactId: supportContactId,
+        taskCategory: supportTaskCategory,
+        coarseLocation: supportLocation.trim(),
+        neededAt: new Date(supportNeededAt).toISOString()
+      })
+      setSupportRequestResult(request)
+      setSupportNeededAt('')
+    } catch (requestError) {
+      setSupportRequestError(requestError.message)
+    } finally {
+      setSupportRequestLoading(false)
+    }
+  }
+
   function handleLogout() {
     window.localStorage.removeItem('carebnb.token')
     setAuthUser(null)
@@ -385,6 +443,12 @@ export default function App() {
     setProfileLocation('')
     setProfileError('')
     setProfileSuccess('')
+    setSupportTaskCategory('')
+    setSupportLocation('')
+    setSupportNeededAt('')
+    setSupportContactId('')
+    setSupportRequestError('')
+    setSupportRequestResult(null)
   }
 
   function toggleRecipientTag(tag) {
@@ -429,6 +493,7 @@ export default function App() {
       setProfileName(profile.displayName)
       setProfilePhone(profile.phoneNumber)
       setProfileLocation(profile.coarseLocation)
+      setSupportLocation(profile.coarseLocation)
       setProfileSuccess('Perfil guardado com sucesso.')
     } catch (requestError) {
       setProfileError(requestError.message)
@@ -516,6 +581,9 @@ export default function App() {
           ? current.emergencyContacts.map((item) => item.id === contact.id ? contact : item)
           : [...(current.emergencyContacts ?? []), contact]
       }))
+      if (!editingContactId && !careProfile.emergencyContacts?.length) {
+        setSupportContactId(contact.id)
+      }
       resetContactForm()
       setContactSuccess(editingContactId ? 'Contacto de emergência atualizado.' : 'Contacto de emergência adicionado.')
     } catch (requestError) {
@@ -533,6 +601,9 @@ export default function App() {
         ...current,
         emergencyContacts: current.emergencyContacts.filter((item) => item.id !== contactId)
       }))
+      if (supportContactId === contactId) {
+        setSupportContactId(careProfile.emergencyContacts.find((contact) => contact.id !== contactId)?.id ?? '')
+      }
       if (editingContactId === contactId) resetContactForm()
       setContactSuccess('Contacto de emergência removido.')
     } catch (requestError) {
@@ -1280,6 +1351,103 @@ export default function App() {
                 ))}
               </ul>
             </div>
+          ) : null}
+
+          {careProfile ? (
+            <form
+              className="mt-6 border-t-2 border-emerald-200 pt-5"
+              onSubmit={handleSupportRequestSubmit}
+              aria-labelledby="support-request-title"
+            >
+              <h3 id="support-request-title" className="text-xl font-bold">Pedir apoio</h3>
+              <p className="mt-2 text-slate-800">
+                Indique uma tarefa prática, uma zona aproximada e quando precisa de ajuda.
+                Não inclua diagnósticos, informação clínica ou uma morada.
+              </p>
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <label>
+                  <span className="block font-semibold">O que é necessário?</span>
+                  <select
+                    className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                    value={supportTaskCategory}
+                    onChange={(event) => setSupportTaskCategory(event.target.value)}
+                    required
+                  >
+                    <option value="" disabled>Selecione uma tarefa</option>
+                    {SUPPORT_TASK_CATEGORIES.map(([value, label]) => (
+                      <option key={value} value={value}>{label}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <span className="block font-semibold">A quem pedir apoio?</span>
+                  <select
+                    className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                    value={supportContactId}
+                    onChange={(event) => setSupportContactId(event.target.value)}
+                    required
+                    disabled={!careProfile.emergencyContacts?.length || supportRequestLoading}
+                  >
+                    <option value="" disabled>Selecione um contacto</option>
+                    {(careProfile.emergencyContacts ?? []).map((contact) => (
+                      <option key={contact.id} value={contact.id}>
+                        {contact.displayName} · {contact.phoneNumber}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <span className="block font-semibold">Zona aproximada</span>
+                  <input
+                    className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                    value={supportLocation}
+                    onChange={(event) => setSupportLocation(event.target.value)}
+                    placeholder="Ex.: Boavista"
+                    maxLength={120}
+                    required
+                  />
+                  <span className="mt-1 block text-sm text-slate-700">Indique apenas bairro ou paróquia, não a morada.</span>
+                </label>
+                <label>
+                  <span className="block font-semibold">Quando é necessária a ajuda?</span>
+                  <input
+                    className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                    type="datetime-local"
+                    value={supportNeededAt}
+                    onChange={(event) => setSupportNeededAt(event.target.value)}
+                    min={formatLocalDateTime(new Date())}
+                    required
+                  />
+                </label>
+              </div>
+              {!careProfile.emergencyContacts?.length ? (
+                <p className="mt-3 font-semibold text-amber-950">
+                  Adicione primeiro um contacto de emergência ao perfil para enviar um pedido.
+                </p>
+              ) : null}
+              <button
+                className="mt-4 min-h-12 rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-60"
+                type="submit"
+                disabled={supportRequestLoading || !careProfile.emergencyContacts?.length}
+              >
+                {supportRequestLoading ? 'A enviar pedido...' : 'Enviar pedido de apoio'}
+              </button>
+              {supportRequestError ? (
+                <p className="mt-3 font-semibold text-red-950" role="alert">{supportRequestError}</p>
+              ) : null}
+              {supportRequestResult ? (
+                <div className="mt-4 rounded-xl border-2 border-emerald-700 bg-white p-4" role="status">
+                  <p className="font-bold">
+                    Pedido registado. Estado: {SUPPORT_REQUEST_STATUS_LABELS[supportRequestResult.status]
+                      ?? supportRequestResult.status}.
+                  </p>
+                  <p className="mt-1">
+                    {NOTIFICATION_STATUS_LABELS[supportRequestResult.notification?.status]
+                      ?? 'Estado da notificação desconhecido.'}
+                  </p>
+                </div>
+              ) : null}
+            </form>
           ) : null}
         </section>
       ) : null}

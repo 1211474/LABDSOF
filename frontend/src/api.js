@@ -220,6 +220,22 @@ export async function removeEmergencyContact(caregiverId, contactId) {
   }
 }
 
+export async function createSupportRequest(request) {
+  const response = await fetch(apiUrl('/api/v1/support-requests'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authenticatedHeaders()
+    },
+    body: JSON.stringify(request)
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(body.detail || 'Não foi possível criar o pedido de apoio.')
+  }
+  return body
+}
+
 export async function askNavigator(query) {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 8000)

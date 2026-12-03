@@ -129,6 +129,15 @@ Each service result, including results from the assistant, provides a telephone 
 number is available. The link opens the device's calling application, and the notice beside it
 reminds caregivers to confirm availability directly. If no number is available, no call link is shown.
 
+## Create a support request (US12)
+
+Signed-in caregivers can select one of their emergency contacts, choose a predefined practical
+non-medical task, enter a neighbourhood or parish and specify when help is needed. The frontend
+sends only those fields to `POST /api/v1/support-requests`; the Care Platform API checks that the
+selected contact belongs to the authenticated caregiver and creates the request with its
+notification outbox entry in the same transaction. The confirmation distinguishes a created
+request from a pending or delivered notification. Do not enter medical details or an exact address.
+
 ## Verify provider organisations (US15)
 
 Only a `PLATFORM_ADMIN` can change an organisation's verification status. To create the initial

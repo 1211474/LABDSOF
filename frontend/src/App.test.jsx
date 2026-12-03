@@ -327,6 +327,118 @@ describe('App', () => {
       .not.toBeInTheDocument()
   })
 
+  it('lets an authenticated caregiver create a minimal support request for their emergency contact', async () => {
+    const caregiverProfile = {
+      id: 'caregiver-1',
+      displayName: 'Ana',
+      phoneNumber: '+351910000001',
+      coarseLocation: 'Boavista',
+      recipients: [],
+      emergencyContacts: [{
+        id: 'contact-1',
+        displayName: 'João',
+        phoneNumber: '+351910000002',
+        relationship: 'Irmão'
+      }]
+    }
+    const supportResponse = {
+      id: 'request-1',
+      status: 'CREATED',
+      notification: { status: 'PENDING', attempts: 0 }
+    }
+    let submittedRequest
+    global.fetch = vi.fn((url, options = {}) => {
+      if (url === '/api/v1/auth/login') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ token: 'caregiver-token', role: 'CAREGIVER', permissions: [] })
+        })
+      }
+      if (url === '/api/v1/caregivers/me') {
+        expect(options.headers).toEqual({ 'Content-Type': 'application/json', Authorization: 'Bearer caregiver-token' })
+        return Promise.resolve({ ok: true, json: async () => caregiverProfile })
+      }
+      if (url === '/api/v1/support-requests') {
+        submittedRequest = JSON.parse(options.body)
+        return Promise.resolve({ ok: true, json: async () => supportResponse })
+      }
+      return Promise.resolve({ ok: true, json: async () => services })
+    })
+
+    render(<App />)
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@example.com' } })
+    fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+
+    const requestForm = await screen.findByRole('form', { name: 'Pedir apoio' })
+    fireEvent.change(within(requestForm).getByLabelText('O que é necessário?'), {
+      target: { value: 'MEAL_PREPARATION' }
+    })
+    fireEvent.change(within(requestForm).getByLabelText('A quem pedir apoio?'), {
+      target: { value: 'contact-1' }
+    })
+    fireEvent.change(within(requestForm).getByPlaceholderText('Ex.: Boavista'), {
+      target: { value: 'Campanhã' }
+    })
+    fireEvent.change(within(requestForm).getByLabelText('Quando é necessária a ajuda?'), {
+      target: { value: '2026-12-05T10:00' }
+    })
+    fireEvent.click(within(requestForm).getByRole('button', { name: 'Enviar pedido de apoio' }))
+
+    expect(await screen.findByText(/Pedido registado\. Estado: Pedido criado\./)).toBeInTheDocument()
+    expect(screen.getByText('Notificação pendente')).toBeInTheDocument()
+    expect(submittedRequest).toEqual({
+      recipientContactId: 'contact-1',
+      taskCategory: 'MEAL_PREPARATION',
+      coarseLocation: 'Campanhã',
+      neededAt: new Date('2026-12-05T10:00').toISOString()
+    })
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/v1/support-requests',
+      expect.objectContaining({
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer caregiver-token'
+        }
+      })
+    )
+  })
+
+  it('requires an emergency contact before allowing a support request', async () => {
+    global.fetch = vi.fn((url) => {
+      if (url === '/api/v1/auth/login') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ token: 'caregiver-token', role: 'CAREGIVER', permissions: [] })
+        })
+      }
+      if (url === '/api/v1/caregivers/me') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            id: 'caregiver-1',
+            displayName: 'Ana',
+            phoneNumber: '+351910000001',
+            coarseLocation: 'Boavista',
+            recipients: [],
+            emergencyContacts: []
+          })
+        })
+      }
+      return Promise.resolve({ ok: true, json: async () => services })
+    })
+
+    render(<App />)
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@example.com' } })
+    fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+
+    const requestForm = await screen.findByRole('form', { name: 'Pedir apoio' })
+    expect(within(requestForm).getByText(/adicione primeiro um contacto de emergência/i)).toBeInTheDocument()
+    expect(within(requestForm).getByRole('button', { name: 'Enviar pedido de apoio' })).toBeDisabled()
+  })
+
   it('does not offer a call link when a service has no phone number', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
