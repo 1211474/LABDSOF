@@ -1869,6 +1869,29 @@ Failures of external providers and dependent services should be handled explicit
 Two deployment units are required, but additional microservices, message brokers and databases should only be introduced when justified by the actual requirements.
 * * *
 
+# ADR-013 — External Data Source Integration
+## Decision
+Service information will be enriched with a second, independent data feed in addition to provider-submitted updates (US39, US40). The chosen source is **dados.gov.pt**, Portugal's national open data portal, consumed through its CKAN REST API (`datastore_search`). The pilot dataset is INFARMED's pharmacy registry, enriching `ServiceType.PHARMACY`; ACSS/SNS health-unit datasets on the same portal are a planned follow-up for `ServiceType.HEALTH_CENTRE`.
+See `docs/US39-external-data-source-spike.md` for the full comparison of candidates and rationale.
+### Integration Shape
+Ingestion happens exclusively inside the Care Platform API, which remains the sole database owner. A scheduled, config-gated sync job calls a generic CKAN client and upserts results into `SupportService`, scoped to one dedicated, explicitly unverified `Organisation` representing the external registry, so provider-submitted rows can never be overwritten by the sync. The CKAN resource id and field-name mapping are configuration, not code, since the live catalogue's schema is outside this project's control.
+### Data Handling
+Only coarse, non-sensitive operational facts are ingested (name, approximate location, hours if published, phone) — never PHI. No availability is fabricated: when the source dataset doesn't carry a live open/closed signal, `currentStatus` stays `UNKNOWN` rather than being guessed.
+### Failure Handling
+Consistent with ADR-011: an unreachable or misconfigured external source causes the sync step to log and no-op. It never blocks or degrades the core search path, and never touches existing provider data.
+### Consequences and Trade-offs
+**Advantages:**
+*   Caregivers see services beyond whatever providers have chosen to register and keep current.
+*   One client works across multiple government-published datasets (pharmacies now, health units later) without a new integration per agency.
+*   No credentials or cost — public CKAN resources require no API key.
+**Trade-offs:**
+*   Freshness depends on the open-data catalogue's own publication cadence, not real time.
+*   No live on-duty/open-now signal in the pilot dataset; `currentStatus` enrichment for pharmacies is a future increment, not part of this decision.
+*   The exact resource id and column names must be confirmed against the live catalogue at deployment time, not fixed at design time.
+### Decision Status
+**Approved.** Resolves the open decision previously tracked in `CLAUDE.md`'s "External data source for enriching service information" item.
+* * *
+
 # 8.2 Proposed High-Level Architecture
 ## 8.2.1 System Overview
 The system will consist of a React frontend and two independently deployable Spring Boot backend components.
