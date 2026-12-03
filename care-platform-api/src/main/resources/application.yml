@@ -1,6 +1,8 @@
 spring:
   application:
     name: care-platform-api
+  main:
+    banner-mode: off
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/careplatform}
     username: ${SPRING_DATASOURCE_USERNAME:careplatform}
@@ -19,17 +21,28 @@ security:
   jwt:
     secret: ${JWT_SECRET:ZGV2LXNlY3JldC1rZXktZm9yLWxvY2FsLWRldmVsb3BtZW50LXVzZQ==}
     token-lifetime: PT2H
+  bootstrap-admin:
+    email: ${PLATFORM_ADMIN_EMAIL:}
+    password: ${PLATFORM_ADMIN_PASSWORD:}
+
+care-platform:
+  notifications:
+    worker-enabled: ${NOTIFICATION_WORKER_ENABLED:true}
+    poll-ms: ${NOTIFICATION_POLL_MS:5000}
+    max-attempts: ${NOTIFICATION_MAX_ATTEMPTS:3}
+    backoff-ms: ${NOTIFICATION_BACKOFF_MS:30000}
 
 management:
+  server:
+    port: ${MANAGEMENT_SERVER_PORT:9090}
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus
   endpoint:
     health:
       probes:
         enabled: true
-
-logging:
-  level:
-    org.springframework.security: DEBUG
+      group:
+        readiness:
+          include: readinessState,db

@@ -2,17 +2,26 @@ import { useEffect, useState } from 'react'
 import {
   addCareRecipient,
   addEmergencyContact,
+  assignProviderOrganisation,
   askNavigator,
   createCaregiverProfile,
+  createSupportRequest,
   fetchCaregiverProfile,
+  fetchAdminOrganisations,
+  fetchAdminProviders,
   fetchCurrentUser,
+  fetchServiceDetails,
   fetchServices,
+  fetchProviderServices,
   login,
   removeCareRecipient,
   removeEmergencyContact,
+  setOrganisationVerification,
   updateCareRecipient,
   updateCaregiverProfile,
-  updateEmergencyContact
+  updateEmergencyContact,
+  updateOrganisationDetails,
+  updateProviderServiceStatus
 } from './api'
 
 const SERVICE_TYPES = [
@@ -43,6 +52,12 @@ const STATUS_STYLES = {
   UNKNOWN: 'border-slate-600 bg-slate-200 text-slate-950'
 }
 
+const ROLE_LABELS = {
+  CAREGIVER: 'Cuidador informal',
+  PROVIDER: 'Prestador',
+  PLATFORM_ADMIN: 'Administrador da plataforma'
+}
+
 const ACCESSIBILITY_TAGS = [
   ['wheelchair_accessible', 'Acesso para cadeira de rodas'],
   ['hearing_assistance', 'Apoio auditivo'],
@@ -52,6 +67,32 @@ const ACCESSIBILITY_TAGS = [
 ]
 
 const ACCESSIBILITY_TAG_LABELS = Object.fromEntries(ACCESSIBILITY_TAGS)
+
+const SUPPORT_TASK_CATEGORIES = [
+  ['PHARMACY_PICKUP', 'Recolha na farmácia'],
+  ['MEAL_PREPARATION', 'Preparação de refeições'],
+  ['COMPANIONSHIP', 'Fazer companhia'],
+  ['TRANSPORT', 'Transporte'],
+  ['OTHER_NON_MEDICAL', 'Outra tarefa não médica']
+]
+
+const SUPPORT_REQUEST_STATUS_LABELS = {
+  CREATED: 'Pedido criado',
+  NOTIFIED: 'Contacto notificado',
+  NOTIFICATION_FAILED: 'Notificação não enviada'
+}
+
+const NOTIFICATION_STATUS_LABELS = {
+  PENDING: 'Notificação pendente',
+  PROCESSING: 'Notificação a ser enviada',
+  SENT: 'Notificação enviada',
+  PERMANENTLY_FAILED: 'Falha no envio da notificação'
+}
+
+function formatLocalDateTime(value) {
+  const localDate = new Date(value.getTime() - value.getTimezoneOffset() * 60_000)
+  return localDate.toISOString().slice(0, 16)
+}
 
 function formatDate(value) {
   if (!value) {
@@ -67,6 +108,93 @@ function formatDate(value) {
     dateStyle: 'short',
     timeStyle: 'short'
   }).format(date)
+}
+
+function ServiceContact({ service }) {
+  const phone = typeof service.contactPhone === 'string' ? service.contactPhone.trim() : ''
+
+  return (
+    <div className="mt-4">
+      {phone ? (
+        <a
+          className="inline-flex min-h-12 items-center justify-center rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900"
+          href={`tel:${phone}`}
+          aria-label={`Ligar para ${service.name}`}
+        >
+          Ligar agora
+        </a>
+      ) : (
+        <p className="font-semibold text-slate-700">Contacto telefónico indisponível.</p>
+      )}
+      <p className="mt-2 text-sm font-semibold text-amber-950">
+        A disponibilidade em tempo real não é garantida. Confirme sempre diretamente por telefone.
+      </p>
+    </div>
+  )
+}
+
+function OrganisationPublicDetails({ service }) {
+  const hasDetails = service.organisationEmail
+    || service.organisationPhone
+    || service.organisationWebsite
+    || service.organisationCoarseLocation
+
+  if (!hasDetails) return null
+
+  return (
+    <dl className="mt-4 grid gap-2 sm:grid-cols-2" data-testid="organisation-public-details">
+      {service.organisationCoarseLocation ? (
+        <div>
+          <dt className="font-semibold">Zona da organização</dt>
+          <dd>{service.organisationCoarseLocation}</dd>
+        </div>
+      ) : null}
+      {service.organisationEmail ? (
+        <div>
+          <dt className="font-semibold">Email da organização</dt>
+          <dd>
+            <a className="break-all underline" href={`mailto:${service.organisationEmail}`}>
+              {service.organisationEmail}
+            </a>
+          </dd>
+        </div>
+      ) : null}
+      {service.organisationPhone ? (
+        <div>
+          <dt className="font-semibold">Telefone da organização</dt>
+          <dd>
+            <a className="underline" href={`tel:${service.organisationPhone}`}>
+              {service.organisationPhone}
+            </a>
+          </dd>
+        </div>
+      ) : null}
+      {service.organisationWebsite ? (
+        <div>
+          <dt className="font-semibold">Website</dt>
+          <dd>
+            <a
+              className="break-all underline"
+              href={service.organisationWebsite}
+              rel="noreferrer"
+              target="_blank"
+            >
+              Visitar site da organização
+            </a>
+          </dd>
+        </div>
+      ) : null}
+    </dl>
+  )
+}
+
+function publicOrganisationFields(organisation) {
+  return {
+    organisationEmail: organisation.verified ? organisation.officialEmail : null,
+    organisationPhone: organisation.verified ? organisation.officialPhone : null,
+    organisationWebsite: organisation.verified ? organisation.website : null,
+    organisationCoarseLocation: organisation.verified ? organisation.coarseLocation : null
+  }
 }
 
 export default function App() {
@@ -93,9 +221,38 @@ export default function App() {
   const [editingContactId, setEditingContactId] = useState(null)
   const [contactError, setContactError] = useState('')
   const [contactSuccess, setContactSuccess] = useState('')
+  const [supportTaskCategory, setSupportTaskCategory] = useState('')
+  const [supportLocation, setSupportLocation] = useState('')
+  const [supportNeededAt, setSupportNeededAt] = useState('')
+  const [supportContactId, setSupportContactId] = useState('')
+  const [supportRequestLoading, setSupportRequestLoading] = useState(false)
+  const [supportRequestError, setSupportRequestError] = useState('')
+  const [supportRequestResult, setSupportRequestResult] = useState(null)
   const [services, setServices] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [serviceDetail, setServiceDetail] = useState(null)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [detailError, setDetailError] = useState('')
+  const [verificationLoadingId, setVerificationLoadingId] = useState(null)
+  const [verificationError, setVerificationError] = useState('')
+  const [verificationMessage, setVerificationMessage] = useState('')
+  const [adminOrganisations, setAdminOrganisations] = useState(null)
+  const [adminOrganisationsError, setAdminOrganisationsError] = useState('')
+  const [adminProviders, setAdminProviders] = useState(null)
+  const [adminProvidersError, setAdminProvidersError] = useState('')
+  const [providerOrganisationDrafts, setProviderOrganisationDrafts] = useState({})
+  const [providerAssignmentSavingId, setProviderAssignmentSavingId] = useState(null)
+  const [providerAssignmentMessage, setProviderAssignmentMessage] = useState('')
+  const [providerAssignmentError, setProviderAssignmentError] = useState('')
+  const [organisationDrafts, setOrganisationDrafts] = useState({})
+  const [detailsSavingId, setDetailsSavingId] = useState(null)
+  const [detailsError, setDetailsError] = useState('')
+  const [detailsMessage, setDetailsMessage] = useState('')
+  const [providerServices, setProviderServices] = useState(null)
+  const [providerServicesError, setProviderServicesError] = useState('')
+  const [providerSavingId, setProviderSavingId] = useState(null)
+  const [providerStatusMessage, setProviderStatusMessage] = useState('')
 
   const [type, setType] = useState('')
   const [location, setLocation] = useState('')
@@ -139,6 +296,86 @@ export default function App() {
       })
   }, [])
 
+  useEffect(() => {
+    if (authUser?.role !== 'PLATFORM_ADMIN') {
+      setAdminOrganisations([])
+      setAdminOrganisationsError('')
+      return
+    }
+
+    let active = true
+    setAdminOrganisations(null)
+    setAdminOrganisationsError('')
+    fetchAdminOrganisations()
+      .then((organisations) => {
+        if (active) setAdminOrganisations(organisations)
+      })
+      .catch((requestError) => {
+        if (active) {
+          setAdminOrganisations([])
+          setAdminOrganisationsError(requestError.message)
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [authUser?.role])
+
+  useEffect(() => {
+    if (authUser?.role !== 'PLATFORM_ADMIN') {
+      setAdminProviders([])
+      setAdminProvidersError('')
+      setProviderOrganisationDrafts({})
+      return
+    }
+
+    let active = true
+    setAdminProviders(null)
+    setAdminProvidersError('')
+    fetchAdminProviders()
+      .then((providers) => {
+        if (!active) return
+        setAdminProviders(providers)
+        setProviderOrganisationDrafts(Object.fromEntries(
+          providers.map((provider) => [provider.id, provider.organisationId ?? ''])
+        ))
+      })
+      .catch((requestError) => {
+        if (active) {
+          setAdminProviders([])
+          setAdminProvidersError(requestError.message)
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [authUser?.role])
+
+  useEffect(() => {
+    if (authUser?.role !== 'PROVIDER') {
+      setProviderServices(null)
+      setProviderServicesError('')
+      return
+    }
+
+    let active = true
+    setProviderServices(null)
+    setProviderServicesError('')
+    fetchProviderServices()
+      .then((providerServiceList) => {
+        if (active) setProviderServices(providerServiceList)
+      })
+      .catch((requestError) => {
+        if (active) setProviderServicesError(requestError.message)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [authUser?.role])
+
   async function loadCareProfile() {
     try {
       const profile = await fetchCaregiverProfile()
@@ -146,6 +383,8 @@ export default function App() {
       setProfileName(profile.displayName)
       setProfilePhone(profile.phoneNumber)
       setProfileLocation(profile.coarseLocation)
+      setSupportLocation(profile.coarseLocation)
+      setSupportContactId(profile.emergencyContacts?.[0]?.id ?? '')
     } catch (requestError) {
       if (!requestError.message.includes('não encontrado')) {
         setProfileError(requestError.message)
@@ -171,15 +410,45 @@ export default function App() {
     }
   }
 
+  async function handleSupportRequestSubmit(event) {
+    event.preventDefault()
+    setSupportRequestLoading(true)
+    setSupportRequestError('')
+    setSupportRequestResult(null)
+
+    try {
+      const request = await createSupportRequest({
+        recipientContactId: supportContactId,
+        taskCategory: supportTaskCategory,
+        coarseLocation: supportLocation.trim(),
+        neededAt: new Date(supportNeededAt).toISOString()
+      })
+      setSupportRequestResult(request)
+      setSupportNeededAt('')
+    } catch (requestError) {
+      setSupportRequestError(requestError.message)
+    } finally {
+      setSupportRequestLoading(false)
+    }
+  }
+
   function handleLogout() {
     window.localStorage.removeItem('carebnb.token')
     setAuthUser(null)
+    setAdminOrganisations([])
+    setOrganisationDrafts({})
     setCareProfile(null)
     setProfileName('')
     setProfilePhone('')
     setProfileLocation('')
     setProfileError('')
     setProfileSuccess('')
+    setSupportTaskCategory('')
+    setSupportLocation('')
+    setSupportNeededAt('')
+    setSupportContactId('')
+    setSupportRequestError('')
+    setSupportRequestResult(null)
   }
 
   function toggleRecipientTag(tag) {
@@ -224,6 +493,7 @@ export default function App() {
       setProfileName(profile.displayName)
       setProfilePhone(profile.phoneNumber)
       setProfileLocation(profile.coarseLocation)
+      setSupportLocation(profile.coarseLocation)
       setProfileSuccess('Perfil guardado com sucesso.')
     } catch (requestError) {
       setProfileError(requestError.message)
@@ -311,6 +581,9 @@ export default function App() {
           ? current.emergencyContacts.map((item) => item.id === contact.id ? contact : item)
           : [...(current.emergencyContacts ?? []), contact]
       }))
+      if (!editingContactId && !careProfile.emergencyContacts?.length) {
+        setSupportContactId(contact.id)
+      }
       resetContactForm()
       setContactSuccess(editingContactId ? 'Contacto de emergência atualizado.' : 'Contacto de emergência adicionado.')
     } catch (requestError) {
@@ -328,6 +601,9 @@ export default function App() {
         ...current,
         emergencyContacts: current.emergencyContacts.filter((item) => item.id !== contactId)
       }))
+      if (supportContactId === contactId) {
+        setSupportContactId(careProfile.emergencyContacts.find((contact) => contact.id !== contactId)?.id ?? '')
+      }
       if (editingContactId === contactId) resetContactForm()
       setContactSuccess('Contacto de emergência removido.')
     } catch (requestError) {
@@ -338,6 +614,192 @@ export default function App() {
   function handleSearch(event) {
     event.preventDefault()
     void loadServices({ type, coarseLocation: location })
+  }
+
+  async function handleViewDetails(serviceId) {
+    setDetailLoading(true)
+    setDetailError('')
+    setServiceDetail(null)
+
+    try {
+      const detail = await fetchServiceDetails(serviceId)
+      setServiceDetail(detail)
+    } catch (requestError) {
+      setDetailError(requestError.message)
+    } finally {
+      setDetailLoading(false)
+    }
+  }
+
+  async function handleProviderStatusSave(event, service) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    setProviderSavingId(service.id)
+    setProviderStatusMessage('')
+    setProviderServicesError('')
+
+    try {
+      const updated = await updateProviderServiceStatus(service.id, {
+        status: form.get('status'),
+        operatingHours: form.get('operatingHours').trim(),
+        officialNotice: form.get('officialNotice').trim()
+      })
+      setProviderServices((current) => current.map((item) => (
+        item.id === updated.id ? updated : item
+      )))
+      setServices((current) => current.map((item) => (
+        item.id === updated.id ? updated : item
+      )))
+      setServiceDetail((current) => current?.id === updated.id ? updated : current)
+      setProviderStatusMessage(`${updated.name}: estado oficial guardado.`)
+    } catch (requestError) {
+      setProviderServicesError(requestError.message)
+    } finally {
+      setProviderSavingId(null)
+    }
+  }
+
+  async function handleVerificationChange(organisation) {
+    setVerificationLoadingId(organisation.id)
+    setVerificationError('')
+    setVerificationMessage('')
+
+    try {
+      const updatedOrganisation = await setOrganisationVerification(
+        organisation.id,
+        !organisation.verified
+      )
+      setAdminOrganisations((current) => current.map((item) => (
+        item.id === updatedOrganisation.id ? updatedOrganisation : item
+      )))
+      setServices((current) => current.map((service) => (
+        service.organisationId === updatedOrganisation.id
+          ? {
+            ...service,
+            verified: updatedOrganisation.verified,
+            ...publicOrganisationFields(updatedOrganisation)
+          }
+          : service
+      )))
+      setServiceDetail((current) => (
+        current?.organisationId === updatedOrganisation.id
+          ? {
+            ...current,
+            verified: updatedOrganisation.verified,
+            ...publicOrganisationFields(updatedOrganisation)
+          }
+          : current
+      ))
+      setVerificationMessage(
+        updatedOrganisation.verified
+          ? `${updatedOrganisation.name} foi verificada.`
+          : `A verificação de ${updatedOrganisation.name} foi removida.`
+      )
+    } catch (requestError) {
+      setVerificationError(requestError.message)
+    } finally {
+      setVerificationLoadingId(null)
+    }
+  }
+
+  async function handleProviderAssignmentSubmit(event, provider) {
+    event.preventDefault()
+    const organisationId = providerOrganisationDrafts[provider.id]
+    if (!organisationId) {
+      setProviderAssignmentError('Selecione uma organização.')
+      return
+    }
+
+    setProviderAssignmentSavingId(provider.id)
+    setProviderAssignmentMessage('')
+    setProviderAssignmentError('')
+
+    try {
+      const updatedProvider = await assignProviderOrganisation(provider.id, organisationId)
+      setAdminProviders((current) => current.map((item) => (
+        item.id === updatedProvider.id ? updatedProvider : item
+      )))
+      setProviderOrganisationDrafts((current) => ({
+        ...current,
+        [updatedProvider.id]: updatedProvider.organisationId
+      }))
+      setProviderAssignmentMessage(
+        `${updatedProvider.email} foi associado a ${updatedProvider.organisationName}.`
+      )
+    } catch (requestError) {
+      setProviderAssignmentError(requestError.message)
+    } finally {
+      setProviderAssignmentSavingId(null)
+    }
+  }
+
+  function handleOrganisationFieldChange(organisation, field, value) {
+    setOrganisationDrafts((current) => ({
+      ...current,
+      [organisation.id]: {
+        ...(current[organisation.id] ?? {
+          officialEmail: organisation.officialEmail ?? '',
+          officialPhone: organisation.officialPhone ?? '',
+          website: organisation.website ?? '',
+          coarseLocation: organisation.coarseLocation ?? ''
+        }),
+        [field]: value
+      }
+    }))
+  }
+
+  async function handleOrganisationDetailsSubmit(event, organisation) {
+    event.preventDefault()
+    setDetailsSavingId(organisation.id)
+    setDetailsError('')
+    setDetailsMessage('')
+
+    const details = organisationDrafts[organisation.id] ?? {
+      officialEmail: organisation.officialEmail ?? '',
+      officialPhone: organisation.officialPhone ?? '',
+      website: organisation.website ?? '',
+      coarseLocation: organisation.coarseLocation ?? ''
+    }
+
+    try {
+      const updatedOrganisation = await updateOrganisationDetails(organisation.id, details)
+      const updatedDetails = {
+        officialEmail: updatedOrganisation.officialEmail ?? '',
+        officialPhone: updatedOrganisation.officialPhone ?? '',
+        website: updatedOrganisation.website ?? '',
+        coarseLocation: updatedOrganisation.coarseLocation ?? ''
+      }
+      setAdminOrganisations((current) => current.map((item) => (
+        item.id === updatedOrganisation.id ? updatedOrganisation : item
+      )))
+      setOrganisationDrafts((current) => ({ ...current, [organisation.id]: updatedDetails }))
+      setServices((current) => current.map((service) => (
+        service.organisationId === updatedOrganisation.id
+          ? {
+            ...service,
+            ...publicOrganisationFields(updatedOrganisation)
+          }
+          : service
+      )))
+      setServiceDetail((current) => (
+        current?.organisationId === updatedOrganisation.id
+          ? {
+            ...current,
+            ...publicOrganisationFields(updatedOrganisation)
+          }
+          : current
+      ))
+      setDetailsMessage(`Os dados públicos de ${updatedOrganisation.name} foram guardados.`)
+    } catch (requestError) {
+      setDetailsError(requestError.message)
+    } finally {
+      setDetailsSavingId(null)
+    }
+  }
+
+  function handleCloseDetails() {
+    setServiceDetail(null)
+    setDetailError('')
   }
 
   async function handleAsk(event) {
@@ -375,7 +837,7 @@ export default function App() {
           {authUser ? (
             <div className="rounded-xl border-2 border-emerald-700 bg-emerald-50 p-3 text-right">
               <p className="font-semibold">{authUser.email}</p>
-              <p className="text-sm">{authUser.role === 'CAREGIVER' ? 'Cuidador informal' : 'Prestador'}</p>
+              <p className="text-sm">{ROLE_LABELS[authUser.role] ?? 'Utilizador'}</p>
               <button className="mt-2 font-bold underline" type="button" onClick={handleLogout}>
                 Terminar sessão
               </button>
@@ -388,7 +850,7 @@ export default function App() {
         <section className="mb-8 rounded-2xl border-2 border-sky-800 bg-sky-50 p-5" aria-labelledby="login-title">
           <h2 id="login-title" className="text-2xl font-bold">Iniciar sessão</h2>
           <p className="mt-2 text-slate-700">
-            Entre como cuidador ou prestador para aceder às funcionalidades protegidas.
+            Entre com a sua conta para aceder às funcionalidades protegidas.
           </p>
           <form className="mt-4 grid gap-4 sm:grid-cols-[1fr_1fr_auto]" onSubmit={handleLogin}>
             <label>
@@ -422,6 +884,223 @@ export default function App() {
             </button>
           </form>
           {authError ? <p className="mt-4 font-semibold text-red-950" role="alert">{authError}</p> : null}
+        </section>
+      ) : null}
+
+      {authUser?.role === 'PLATFORM_ADMIN' ? (
+        <section
+          className="mb-8 rounded-2xl border-2 border-violet-800 bg-violet-50 p-5"
+          aria-labelledby="organisation-verification-title"
+        >
+          <h2 id="organisation-verification-title" className="text-2xl font-bold">
+            Verificação de organizações
+          </h2>
+          <p className="mt-2 text-slate-800">
+            Os contactos e a localização só ficam públicos depois de verificar a organização.
+            Os dados detalhados permanecem disponíveis aqui para análise e edição administrativa.
+            A autorização também é validada pelo servidor.
+          </p>
+
+          {adminOrganisationsError ? (
+            <p className="mt-4 font-semibold text-red-950" role="alert">
+              {adminOrganisationsError}
+            </p>
+          ) : null}
+
+          {verificationMessage ? (
+            <p className="mt-4 font-semibold text-emerald-900" role="status">
+              {verificationMessage}
+            </p>
+          ) : null}
+          {verificationError ? (
+            <p className="mt-4 font-semibold text-red-950" role="alert">
+              {verificationError}
+            </p>
+          ) : null}
+          {detailsMessage ? (
+            <p className="mt-4 font-semibold text-emerald-900" role="status">
+              {detailsMessage}
+            </p>
+          ) : null}
+          {detailsError ? (
+            <p className="mt-4 font-semibold text-red-950" role="alert">
+              {detailsError}
+            </p>
+          ) : null}
+
+          {adminOrganisations === null ? (
+            <p className="mt-4 rounded-xl border-2 border-slate-300 bg-white p-4" role="status">
+              A carregar organizações...
+            </p>
+          ) : adminOrganisationsError ? null : adminOrganisations.length === 0 ? (
+            <p className="mt-4 rounded-xl border-2 border-slate-300 bg-white p-4">
+              Não há organizações registadas.
+            </p>
+          ) : (
+            <ul className="mt-4 space-y-3">
+              {adminOrganisations.map((organisation) => (
+                <li
+                  className="rounded-xl border-2 border-slate-300 bg-white p-4"
+                  key={organisation.id}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-bold">{organisation.name}</h3>
+                      <p className="text-sm font-semibold text-slate-700">
+                        {organisation.verified ? 'Verificada' : 'Por verificar'}
+                      </p>
+                    </div>
+                    <button
+                      className="min-h-12 rounded-xl border-2 border-violet-900 px-5 py-3 font-bold text-violet-950 hover:bg-violet-100 disabled:cursor-wait disabled:opacity-60"
+                      type="button"
+                      disabled={verificationLoadingId !== null || detailsSavingId !== null}
+                      onClick={() => void handleVerificationChange(organisation)}
+                    >
+                      {verificationLoadingId === organisation.id
+                        ? 'A guardar...'
+                        : organisation.verified
+                          ? 'Revogar verificação'
+                          : 'Verificar organização'}
+                    </button>
+                  </div>
+                  <h4 className="mt-4 font-bold">Contactos públicos e localização</h4>
+                  <form
+                    className="mt-3 grid gap-3 sm:grid-cols-2"
+                    onSubmit={(event) => void handleOrganisationDetailsSubmit(event, organisation)}
+                  >
+                    <label>
+                      <span className="block font-semibold">Email oficial</span>
+                      <input
+                        className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-3 py-2"
+                        type="email"
+                        maxLength={320}
+                        value={(organisationDrafts[organisation.id] ?? organisation).officialEmail ?? ''}
+                        onChange={(event) => handleOrganisationFieldChange(
+                          organisation, 'officialEmail', event.target.value
+                        )}
+                        disabled={detailsSavingId !== null || verificationLoadingId !== null}
+                      />
+                    </label>
+                    <label>
+                      <span className="block font-semibold">Telefone oficial</span>
+                      <input
+                        className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-3 py-2"
+                        type="tel"
+                        maxLength={40}
+                        value={(organisationDrafts[organisation.id] ?? organisation).officialPhone ?? ''}
+                        onChange={(event) => handleOrganisationFieldChange(
+                          organisation, 'officialPhone', event.target.value
+                        )}
+                        disabled={detailsSavingId !== null || verificationLoadingId !== null}
+                      />
+                    </label>
+                    <label>
+                      <span className="block font-semibold">Website (HTTP ou HTTPS)</span>
+                      <input
+                        className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-3 py-2"
+                        type="url"
+                        maxLength={2048}
+                        value={(organisationDrafts[organisation.id] ?? organisation).website ?? ''}
+                        onChange={(event) => handleOrganisationFieldChange(
+                          organisation, 'website', event.target.value
+                        )}
+                        disabled={detailsSavingId !== null || verificationLoadingId !== null}
+                      />
+                    </label>
+                    <label>
+                      <span className="block font-semibold">Zona aproximada</span>
+                      <input
+                        className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-3 py-2"
+                        type="text"
+                        maxLength={120}
+                        value={(organisationDrafts[organisation.id] ?? organisation).coarseLocation ?? ''}
+                        onChange={(event) => handleOrganisationFieldChange(
+                          organisation, 'coarseLocation', event.target.value
+                        )}
+                        disabled={detailsSavingId !== null || verificationLoadingId !== null}
+                      />
+                    </label>
+                    <button
+                      className="min-h-12 rounded-xl bg-violet-900 px-5 py-3 font-bold text-white hover:bg-violet-950 disabled:cursor-wait disabled:opacity-60 sm:col-span-2"
+                      type="submit"
+                      disabled={detailsSavingId !== null || verificationLoadingId !== null}
+                    >
+                      {detailsSavingId === organisation.id ? 'A guardar...' : 'Guardar dados públicos'}
+                    </button>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div className="mt-8 border-t-2 border-violet-200 pt-5">
+            <h3 className="text-xl font-bold">Associar prestadores a organizações</h3>
+            <p className="mt-2 text-slate-800">
+              A associação identifica a organização do prestador; só organizações verificadas podem publicar estado oficial.
+            </p>
+            {adminProvidersError ? (
+              <p className="mt-4 font-semibold text-red-950" role="alert">{adminProvidersError}</p>
+            ) : null}
+            {providerAssignmentMessage ? (
+              <p className="mt-4 font-semibold text-emerald-950" role="status">{providerAssignmentMessage}</p>
+            ) : null}
+            {providerAssignmentError ? (
+              <p className="mt-4 font-semibold text-red-950" role="alert">{providerAssignmentError}</p>
+            ) : null}
+            {adminProviders === null ? (
+              <p className="mt-4 rounded-xl border-2 border-slate-300 bg-white p-4" role="status">
+                A carregar prestadores...
+              </p>
+            ) : adminProvidersError ? null : adminProviders.length === 0 ? (
+              <p className="mt-4">Não há contas de prestador registadas.</p>
+            ) : (
+              <ul className="mt-4 space-y-3">
+                {adminProviders.map((provider) => (
+                  <li key={provider.id} className="rounded-xl border-2 border-slate-300 bg-white p-4">
+                    <p className="font-bold">{provider.email}</p>
+                    <p className="text-sm text-slate-700">
+                      Organização atual: {provider.organisationName ?? 'Sem organização'}
+                      {provider.organisationName
+                        ? ` · ${provider.organisationVerified ? 'Verificada' : 'Por verificar'}`
+                        : ''}
+                    </p>
+                    <form
+                      className="mt-3 grid gap-3 sm:grid-cols-[1fr_auto]"
+                      onSubmit={(event) => void handleProviderAssignmentSubmit(event, provider)}
+                    >
+                      <label className="grid gap-1">
+                        Organização
+                        <select
+                          className="min-h-12 rounded-lg border-2 border-slate-500 bg-white px-3"
+                          value={providerOrganisationDrafts[provider.id] ?? ''}
+                          onChange={(event) => setProviderOrganisationDrafts((current) => ({
+                            ...current,
+                            [provider.id]: event.target.value
+                          }))}
+                          required
+                          disabled={!adminOrganisations?.length || providerAssignmentSavingId !== null}
+                        >
+                          <option value="" disabled>Selecione uma organização</option>
+                          {(adminOrganisations ?? []).map((organisation) => (
+                            <option key={organisation.id} value={organisation.id}>
+                              {organisation.name}{organisation.verified ? ' · Verificada' : ' · Por verificar'}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        className="min-h-12 self-end rounded-xl bg-violet-900 px-5 py-3 font-bold text-white hover:bg-violet-950 disabled:cursor-wait disabled:opacity-60"
+                        type="submit"
+                        disabled={!adminOrganisations?.length || providerAssignmentSavingId !== null}
+                      >
+                        {providerAssignmentSavingId === provider.id ? 'A guardar...' : 'Guardar associação'}
+                      </button>
+                    </form>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </section>
       ) : null}
 
@@ -673,6 +1352,103 @@ export default function App() {
               </ul>
             </div>
           ) : null}
+
+          {careProfile ? (
+            <form
+              className="mt-6 border-t-2 border-emerald-200 pt-5"
+              onSubmit={handleSupportRequestSubmit}
+              aria-labelledby="support-request-title"
+            >
+              <h3 id="support-request-title" className="text-xl font-bold">Pedir apoio</h3>
+              <p className="mt-2 text-slate-800">
+                Indique uma tarefa prática, uma zona aproximada e quando precisa de ajuda.
+                Não inclua diagnósticos, informação clínica ou uma morada.
+              </p>
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <label>
+                  <span className="block font-semibold">O que é necessário?</span>
+                  <select
+                    className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                    value={supportTaskCategory}
+                    onChange={(event) => setSupportTaskCategory(event.target.value)}
+                    required
+                  >
+                    <option value="" disabled>Selecione uma tarefa</option>
+                    {SUPPORT_TASK_CATEGORIES.map(([value, label]) => (
+                      <option key={value} value={value}>{label}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <span className="block font-semibold">A quem pedir apoio?</span>
+                  <select
+                    className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                    value={supportContactId}
+                    onChange={(event) => setSupportContactId(event.target.value)}
+                    required
+                    disabled={!careProfile.emergencyContacts?.length || supportRequestLoading}
+                  >
+                    <option value="" disabled>Selecione um contacto</option>
+                    {(careProfile.emergencyContacts ?? []).map((contact) => (
+                      <option key={contact.id} value={contact.id}>
+                        {contact.displayName} · {contact.phoneNumber}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <span className="block font-semibold">Zona aproximada</span>
+                  <input
+                    className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                    value={supportLocation}
+                    onChange={(event) => setSupportLocation(event.target.value)}
+                    placeholder="Ex.: Boavista"
+                    maxLength={120}
+                    required
+                  />
+                  <span className="mt-1 block text-sm text-slate-700">Indique apenas bairro ou paróquia, não a morada.</span>
+                </label>
+                <label>
+                  <span className="block font-semibold">Quando é necessária a ajuda?</span>
+                  <input
+                    className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                    type="datetime-local"
+                    value={supportNeededAt}
+                    onChange={(event) => setSupportNeededAt(event.target.value)}
+                    min={formatLocalDateTime(new Date())}
+                    required
+                  />
+                </label>
+              </div>
+              {!careProfile.emergencyContacts?.length ? (
+                <p className="mt-3 font-semibold text-amber-950">
+                  Adicione primeiro um contacto de emergência ao perfil para enviar um pedido.
+                </p>
+              ) : null}
+              <button
+                className="mt-4 min-h-12 rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-60"
+                type="submit"
+                disabled={supportRequestLoading || !careProfile.emergencyContacts?.length}
+              >
+                {supportRequestLoading ? 'A enviar pedido...' : 'Enviar pedido de apoio'}
+              </button>
+              {supportRequestError ? (
+                <p className="mt-3 font-semibold text-red-950" role="alert">{supportRequestError}</p>
+              ) : null}
+              {supportRequestResult ? (
+                <div className="mt-4 rounded-xl border-2 border-emerald-700 bg-white p-4" role="status">
+                  <p className="font-bold">
+                    Pedido registado. Estado: {SUPPORT_REQUEST_STATUS_LABELS[supportRequestResult.status]
+                      ?? supportRequestResult.status}.
+                  </p>
+                  <p className="mt-1">
+                    {NOTIFICATION_STATUS_LABELS[supportRequestResult.notification?.status]
+                      ?? 'Estado da notificação desconhecido.'}
+                  </p>
+                </div>
+              ) : null}
+            </form>
+          ) : null}
         </section>
       ) : null}
 
@@ -726,10 +1502,31 @@ export default function App() {
 
         {assistantResult ? (
           <div className="mt-4 rounded-xl border-2 border-slate-300 bg-slate-50 p-4" aria-live="polite">
-            <p className="font-semibold">{assistantResult.answer}</p>
-            {assistantResult.isFallback ? (
+            {assistantResult.refusal ? (
+              <div className="mt-1 rounded-xl border-2 border-red-700 bg-red-50 p-4" data-testid="assistant-refusal" role="alert">
+                <p className="font-bold text-red-950">Não posso ajudar com esse pedido</p>
+                <p className="mt-1 text-red-950">{assistantResult.refusal.reason}</p>
+                <ul className="mt-2 space-y-1">
+                  {assistantResult.refusal.contacts?.map((contact) => (
+                    <li key={contact.uri}>
+                      <a className="font-bold underline" href={contact.uri}>
+                        {contact.label} ({contact.phoneNumber})
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <p className="font-semibold">{assistantResult.answer}</p>
+            )}
+            {!assistantResult.refusal && assistantResult.isFallback ? (
               <p className="mt-2 text-sm font-semibold text-amber-900">
                 Modo de contingência: a pergunta foi interpretada por palavras-chave sobre os dados do diretório.
+              </p>
+            ) : null}
+            {!assistantResult.refusal && !assistantResult.isFallback ? (
+              <p className="mt-2 text-sm font-semibold text-sky-900">
+                Resposta gerada com IA apenas a partir dos registos verificados do diretório.
               </p>
             ) : null}
             {assistantResult.sourceContext ? (
@@ -753,6 +1550,7 @@ export default function App() {
                         Atualizado em {new Date(service.lastUpdated).toLocaleDateString('pt-PT')}
                       </span>
                     ) : null}
+                    <ServiceContact service={service} />
                   </li>
                 ))}
               </ul>
@@ -770,10 +1568,79 @@ export default function App() {
       ) : (
         <section className="mb-8 rounded-2xl border-2 border-amber-700 bg-amber-50 p-5" aria-labelledby="provider-access-title">
           <h2 id="provider-access-title" className="text-xl font-bold">Área de prestador</h2>
-          <p className="mt-2 text-slate-800">
-            A pesquisa pública de serviços está disponível. As ferramentas de atualização de estado do prestador
-            serão disponibilizadas nesta área quando estiverem configuradas.
-          </p>
+          {providerServices === null ? (
+            <p className="mt-4" role="status">A carregar os seus serviços...</p>
+          ) : providerServicesError ? (
+            <p className="mt-4 font-semibold text-red-950" role="alert">{providerServicesError}</p>
+          ) : providerServices.length === 0 ? (
+            <p className="mt-4">Nenhum serviço está associado à sua organização.</p>
+          ) : (
+            <div className="mt-4 space-y-4">
+              {providerStatusMessage ? (
+                <p className="font-semibold text-emerald-950" role="status">{providerStatusMessage}</p>
+              ) : null}
+              {providerServices.map((service) => (
+                <form
+                  key={service.id}
+                  className="grid gap-3 rounded-xl border-2 border-amber-300 bg-white p-4"
+                  onSubmit={(event) => void handleProviderStatusSave(event, service)}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-lg font-bold">{service.name}</h3>
+                    {service.verified ? (
+                      <span className="rounded-lg border-2 border-emerald-700 bg-emerald-50 px-3 py-1 text-sm font-bold text-emerald-950">
+                        Estado Oficial
+                      </span>
+                    ) : (
+                      <span className="rounded-lg border-2 border-amber-700 bg-amber-50 px-3 py-1 text-sm font-bold">
+                        Organização por verificar
+                      </span>
+                    )}
+                  </div>
+                  <label className="grid gap-1">
+                    Estado de funcionamento
+                    <select name="status" defaultValue={service.currentStatus} className="min-h-12 rounded-lg border-2 border-slate-500 bg-white px-3">
+                      <option value="OPEN">Aberto</option>
+                      <option value="CLOSED">Fechado</option>
+                      <option value="TEMPORARILY_CLOSED">Temporariamente fechado</option>
+                      <option value="UNKNOWN">Estado desconhecido</option>
+                    </select>
+                  </label>
+                  <label className="grid gap-1">
+                    Horário
+                    <input
+                      name="operatingHours"
+                      defaultValue={service.operatingHours}
+                      maxLength="120"
+                      className="min-h-12 rounded-lg border-2 border-slate-500 px-3"
+                    />
+                  </label>
+                  <label className="grid gap-1">
+                    Aviso oficial
+                    <textarea
+                      name="officialNotice"
+                      defaultValue={service.officialNotice ?? ''}
+                      maxLength="500"
+                      rows="3"
+                      className="rounded-lg border-2 border-slate-500 px-3 py-2"
+                    />
+                  </label>
+                  <button
+                    className="min-h-12 rounded-xl bg-emerald-800 px-5 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:opacity-60"
+                    type="submit"
+                    disabled={providerSavingId === service.id || !service.verified}
+                  >
+                    {providerSavingId === service.id ? 'A guardar...' : 'Guardar estado oficial'}
+                  </button>
+                  {!service.verified ? (
+                    <p className="text-sm font-semibold text-amber-950">
+                      Só organizações verificadas podem publicar Estado Oficial.
+                    </p>
+                  ) : null}
+                </form>
+              ))}
+            </div>
+          )}
         </section>
       )}
 
@@ -817,6 +1684,97 @@ export default function App() {
           </button>
         </form>
       </section>
+
+      {detailLoading || detailError || serviceDetail ? (
+        <section className="mb-8" aria-labelledby="service-detail-title">
+          <button
+            className="mb-4 font-bold text-sky-900 underline"
+            type="button"
+            onClick={handleCloseDetails}
+          >
+            ← Voltar aos resultados
+          </button>
+
+          {detailLoading ? (
+            <p className="rounded-xl border-2 border-slate-300 bg-white p-5" role="status">
+              A carregar detalhes do serviço...
+            </p>
+          ) : null}
+
+          {detailError ? (
+            <p className="rounded-xl border-2 border-red-700 bg-red-50 p-5 font-semibold text-red-950" role="alert">
+              {detailError}
+            </p>
+          ) : null}
+
+          {serviceDetail ? (
+            <article className="rounded-2xl border-2 border-slate-300 bg-white p-5 shadow-sm">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 id="service-detail-title" className="text-2xl font-bold">{serviceDetail.name}</h2>
+                  <p className="text-slate-700">
+                    {TYPE_LABELS[serviceDetail.type] ?? serviceDetail.type} · {serviceDetail.coarseLocation}
+                  </p>
+                </div>
+                <span
+                  className={`inline-block rounded-full border-2 px-4 py-1 text-sm font-bold ${
+                    STATUS_STYLES[serviceDetail.currentStatus] ?? STATUS_STYLES.UNKNOWN
+                  }`}
+                >
+                  {STATUS_LABELS[serviceDetail.currentStatus] ?? serviceDetail.currentStatus}
+                </span>
+              </div>
+
+              <dl className="mt-4 grid gap-2 sm:grid-cols-2">
+                <div>
+                  <dt className="font-semibold">Horário</dt>
+                  <dd>{serviceDetail.operatingHours}</dd>
+                </div>
+                {serviceDetail.officialNotice ? (
+                  <div>
+                    <dt className="font-semibold">Aviso oficial</dt>
+                    <dd>{serviceDetail.officialNotice}</dd>
+                  </div>
+                ) : null}
+                <div>
+                  <dt className="font-semibold">Fonte da informação</dt>
+                  <dd data-testid="service-detail-source">{serviceDetail.source}</dd>
+                </div>
+                <div>
+                  <dt className="font-semibold">Última atualização</dt>
+                  <dd data-testid="service-detail-last-updated">{formatDate(serviceDetail.lastUpdated)}</dd>
+                </div>
+              </dl>
+
+              <OrganisationPublicDetails service={serviceDetail} />
+
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                <span
+                  className={`rounded-lg border-2 px-3 py-1 text-sm font-bold ${
+                    serviceDetail.verified
+                      ? 'border-emerald-700 bg-emerald-50 text-emerald-950'
+                      : 'border-amber-700 bg-amber-50 text-amber-950'
+                  }`}
+                >
+                  {serviceDetail.verified ? 'Estado Oficial' : 'Fonte comunitária (não verificada)'}
+                </span>
+
+                <a
+                  className="inline-flex min-h-12 items-center justify-center rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900"
+                  href={`tel:${serviceDetail.contactPhone}`}
+                  aria-label={`Ligar para ${serviceDetail.name}`}
+                >
+                  Ligar agora
+                </a>
+              </div>
+
+              <p className="mt-6 rounded-xl border-2 border-amber-700 bg-amber-50 p-4 font-semibold text-amber-950">
+                A disponibilidade em tempo real não é garantida. Confirme sempre diretamente por telefone.
+              </p>
+            </article>
+          ) : null}
+        </section>
+      ) : (
 
       <section aria-labelledby="results-title" aria-live="polite">
         <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
@@ -871,11 +1829,23 @@ export default function App() {
                     <dt className="font-semibold">Horário</dt>
                     <dd>{service.operatingHours}</dd>
                   </div>
+                  {service.officialNotice ? (
+                    <div>
+                      <dt className="font-semibold">Aviso oficial</dt>
+                      <dd>{service.officialNotice}</dd>
+                    </div>
+                  ) : null}
                   <div>
                     <dt className="font-semibold">Última atualização</dt>
                     <dd>{formatDate(service.lastUpdated)}</dd>
                   </div>
+                  <div>
+                    <dt className="font-semibold">Fonte</dt>
+                    <dd>{service.source ?? 'Diretório de serviços da plataforma'}</dd>
+                  </div>
                 </dl>
+
+                <OrganisationPublicDetails service={service} />
 
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                   <span
@@ -885,26 +1855,25 @@ export default function App() {
                         : 'border-amber-700 bg-amber-50 text-amber-950'
                     }`}
                   >
-                    {service.verified ? 'Fonte oficial verificada' : 'Fonte comunitária (não verificada)'}
+                    {service.verified ? 'Estado Oficial' : 'Fonte comunitária (não verificada)'}
                   </span>
 
-                  <a
-                    className="inline-flex min-h-12 items-center justify-center rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900"
-                    href={`tel:${service.contactPhone}`}
-                    aria-label={`Ligar para ${service.name}`}
+                  <button
+                    className="inline-flex min-h-12 items-center justify-center rounded-xl border-2 border-sky-800 px-6 py-3 text-lg font-bold text-sky-900 hover:bg-sky-50"
+                    type="button"
+                    onClick={() => void handleViewDetails(service.id)}
                   >
-                    Ligar agora
-                  </a>
+                    Ver detalhes
+                  </button>
                 </div>
+                <ServiceContact service={service} />
               </article>
             </li>
           ))}
         </ul>
 
-        <p className="mt-6 rounded-xl border-2 border-amber-700 bg-amber-50 p-4 font-semibold text-amber-950">
-          A disponibilidade em tempo real não é garantida. Confirme sempre diretamente por telefone.
-        </p>
       </section>
+      )}
     </main>
   )
 }

@@ -15,6 +15,35 @@ export async function fetchServices({ type, coarseLocation } = {}) {
   return response.json()
 }
 
+export async function fetchServiceDetails(serviceId) {
+  const response = await fetch(apiUrl(`/api/v1/services/${serviceId}`))
+  if (!response.ok) throw new Error('Não foi possível carregar os detalhes do serviço.')
+  return response.json()
+}
+
+export async function fetchProviderServices() {
+  const response = await fetch(apiUrl('/api/v1/services/provider/me'), {
+    headers: authenticatedHeaders()
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(body.detail || 'Não foi possível carregar os seus serviços.')
+  return body
+}
+
+export async function updateProviderServiceStatus(serviceId, update) {
+  const response = await fetch(apiUrl(`/api/v1/services/${serviceId}/provider-status`), {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authenticatedHeaders()
+    },
+    body: JSON.stringify(update)
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(body.detail || 'Não foi possível guardar o estado do serviço.')
+  return body
+}
+
 export async function login(email, password) {
   const response = await fetch(apiUrl('/api/v1/auth/login'), {
     method: 'POST',
@@ -37,6 +66,76 @@ export async function fetchCurrentUser(token) {
 function authenticatedHeaders() {
   const token = window.localStorage.getItem('carebnb.token')
   return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
+export async function fetchAdminOrganisations() {
+  const response = await fetch(apiUrl('/api/v1/admin/organisations'), {
+    headers: authenticatedHeaders()
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(body.detail || 'Não foi possível carregar as organizações.')
+  }
+  return body
+}
+
+export async function fetchAdminProviders() {
+  const response = await fetch(apiUrl('/api/v1/admin/providers'), {
+    headers: authenticatedHeaders()
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(body.detail || 'Não foi possível carregar os prestadores.')
+  }
+  return body
+}
+
+export async function assignProviderOrganisation(providerId, organisationId) {
+  const response = await fetch(apiUrl(`/api/v1/admin/providers/${providerId}/organisation`), {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authenticatedHeaders()
+    },
+    body: JSON.stringify({ organisationId })
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(body.detail || 'Não foi possível associar o prestador à organização.')
+  }
+  return body
+}
+
+export async function setOrganisationVerification(organisationId, verified) {
+  const response = await fetch(apiUrl(`/api/v1/admin/organisations/${organisationId}/verification`), {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authenticatedHeaders()
+    },
+    body: JSON.stringify({ verified })
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(body.detail || 'Não foi possível atualizar a verificação da organização.')
+  }
+  return body
+}
+
+export async function updateOrganisationDetails(organisationId, details) {
+  const response = await fetch(apiUrl(`/api/v1/admin/organisations/${organisationId}`), {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authenticatedHeaders()
+    },
+    body: JSON.stringify(details)
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(body.detail || 'Não foi possível atualizar os dados da organização.')
+  }
+  return body
 }
 
 async function profileRequest(url, options = {}) {
@@ -119,6 +218,22 @@ export async function removeEmergencyContact(caregiverId, contactId) {
     const body = await response.json().catch(() => ({}))
     throw new Error(body.detail || 'Não foi possível remover o contacto de emergência.')
   }
+}
+
+export async function createSupportRequest(request) {
+  const response = await fetch(apiUrl('/api/v1/support-requests'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authenticatedHeaders()
+    },
+    body: JSON.stringify(request)
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(body.detail || 'Não foi possível criar o pedido de apoio.')
+  }
+  return body
 }
 
 export async function askNavigator(query) {

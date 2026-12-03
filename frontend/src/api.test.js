@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { askNavigator } from './api'
+import {
+  assignProviderOrganisation,
+  askNavigator,
+  createSupportRequest,
+  fetchAdminOrganisations,
+  fetchAdminProviders,
+  setOrganisationVerification,
+  updateOrganisationDetails
+} from './api'
 
 describe('askNavigator', () => {
   afterEach(() => {
@@ -30,5 +38,189 @@ describe('askNavigator', () => {
     global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) })
     await expect(askNavigator('farmácias'))
       .rejects.toThrow('O assistente devolveu uma resposta inválida.')
+  })
+})
+
+describe('authenticated API requests', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    window.localStorage.clear()
+  })
+
+  describe('createSupportRequest', () => {
+    afterEach(() => {
+      vi.restoreAllMocks()
+      window.localStorage.clear()
+    })
+
+    it('submits the minimal support request fields with the caregiver token', async () => {
+      window.localStorage.setItem('carebnb.token', 'caregiver-token')
+      const request = {
+        recipientContactId: 'contact-1',
+        taskCategory: 'MEAL_PREPARATION',
+        coarseLocation: 'Boavista',
+        neededAt: '2026-12-05T10:00:00.000Z'
+      }
+      const responseBody = {
+        id: 'request-1',
+        status: 'CREATED',
+        notification: { status: 'PENDING', attempts: 0 }
+      }
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => responseBody
+      })
+
+      await expect(createSupportRequest(request)).resolves.toEqual(responseBody)
+      expect(global.fetch).toHaveBeenCalledWith(
+        '/api/v1/support-requests',
+        expect.objectContaining({
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer caregiver-token'
+          },
+          body: JSON.stringify(request)
+        })
+      )
+    })
+
+    it('surfaces errors returned by the support request API', async () => {
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        json: async () => ({ detail: 'Contacto de apoio não encontrado' })
+      })
+
+      await expect(createSupportRequest({})).rejects.toThrow('Contacto de apoio não encontrado')
+    })
+  })
+
+  it('sends an authenticated verification update', async () => {
+    window.localStorage.setItem('carebnb.token', 'admin-token')
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ id: 'org-1', verified: true })
+    })
+
+    await expect(setOrganisationVerification('org-1', true))
+      .resolves.toEqual({ id: 'org-1', verified: true })
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/v1/admin/organisations/org-1/verification',
+      expect.objectContaining({
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer admin-token'
+        },
+        body: JSON.stringify({ verified: true })
+      })
+    )
+  })
+
+  it('surfaces authorization errors from the API', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      json: async () => ({ detail: 'Acesso proibido' })
+    })
+
+    await expect(setOrganisationVerification('org-1', true))
+      .rejects.toThrow('Acesso proibido')
+  })
+})
+
+describe('fetchAdminOrganisations', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    window.localStorage.clear()
+  })
+
+  it('loads organisation details using the authenticated admin endpoint', async () => {
+    window.localStorage.setItem('carebnb.token', 'admin-token')
+    const organisations = [{ id: 'org-1', verified: false, officialEmail: 'contact@example.org' }]
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => organisations
+    })
+
+    await expect(fetchAdminOrganisations()).resolves.toEqual(organisations)
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/v1/admin/organisations',
+      { headers: { Authorization: 'Bearer admin-token' } }
+    )
+  })
+})
+
+describe('provider organisation assignment', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    window.localStorage.clear()
+  })
+
+  it('loads providers and assigns one to an organisation using the admin token', async () => {
+    window.localStorage.setItem('carebnb.token', 'admin-token')
+    const providers = [{ id: 'provider-1', email: 'provider@example.org', organisationId: null }]
+    const assignedProvider = {
+      id: 'provider-1',
+      email: 'provider@example.org',
+      organisationId: 'org-1',
+      organisationName: 'Community Centre',
+      organisationVerified: true
+    }
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => providers })
+      .mockResolvedValueOnce({ ok: true, json: async () => assignedProvider })
+
+    await expect(fetchAdminProviders()).resolves.toEqual(providers)
+    await expect(assignProviderOrganisation('provider-1', 'org-1')).resolves.toEqual(assignedProvider)
+    expect(global.fetch).toHaveBeenNthCalledWith(1, '/api/v1/admin/providers', {
+      headers: { Authorization: 'Bearer admin-token' }
+    })
+    expect(global.fetch).toHaveBeenNthCalledWith(
+      2,
+      '/api/v1/admin/providers/provider-1/organisation',
+      expect.objectContaining({
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer admin-token'
+        },
+        body: JSON.stringify({ organisationId: 'org-1' })
+      })
+    )
+  })
+})
+
+describe('updateOrganisationDetails', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    window.localStorage.clear()
+  })
+
+  it('sends an authenticated public-details update', async () => {
+    window.localStorage.setItem('carebnb.token', 'admin-token')
+    const details = {
+      officialEmail: 'contact@example.org',
+      officialPhone: '+351 220 000 000',
+      website: 'https://example.org',
+      coarseLocation: 'Boavista'
+    }
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ id: 'org-1', ...details })
+    })
+
+    await expect(updateOrganisationDetails('org-1', details))
+      .resolves.toEqual({ id: 'org-1', ...details })
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/v1/admin/organisations/org-1',
+      expect.objectContaining({
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer admin-token'
+        },
+        body: JSON.stringify(details)
+      })
+    )
   })
 })

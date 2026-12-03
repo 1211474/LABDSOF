@@ -13,3 +13,10 @@ spring:
 security:
   jwt:
     secret: ZGV2LXNlY3JldC1rZXktZm9yLWxvY2FsLWRldmVsb3BtZW50LXVzZQ==
+
+care-platform:
+  notifications:
+    worker-enabled: false
+    poll-ms: 5000
+    max-attempts: 3
+    backoff-ms: 1000

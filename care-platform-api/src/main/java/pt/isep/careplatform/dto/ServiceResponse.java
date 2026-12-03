@@ -16,22 +16,37 @@ public record ServiceResponse(
         String operatingHours,
         ServiceStatus currentStatus,
         String contactPhone,
+        String source,
         boolean verified,
-        Instant lastUpdated
+        Instant lastUpdated,
+        String organisationEmail,
+        String organisationPhone,
+        String organisationWebsite,
+        String organisationCoarseLocation,
+        String officialNotice
 ) {
 
     public static ServiceResponse from(SupportService service) {
+        var organisation = service.getOrganisation();
+        boolean verified = organisation.isVerified();
+
         return new ServiceResponse(
                 service.getId(),
-                service.getOrganisation().getId(),
+                organisation.getId(),
                 service.getName(),
                 service.getType(),
                 service.getCoarseLocation(),
                 service.getOperatingHours(),
                 service.getCurrentStatus(),
                 service.getContactPhone(),
-                service.isVerified(),
-                service.getLastUpdated()
+                organisation.getName(),
+                verified,
+                service.getLastUpdated(),
+                verified ? organisation.getOfficialEmail() : null,
+                verified ? organisation.getOfficialPhone() : null,
+                verified ? organisation.getWebsite() : null,
+                verified ? organisation.getCoarseLocation() : null,
+                verified ? service.getOfficialNotice() : null
         );
     }
 }
