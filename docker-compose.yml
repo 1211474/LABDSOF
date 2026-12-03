@@ -51,8 +51,8 @@ services:
       LLM_ENABLED: ${LLM_ENABLED:-true}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://generativelanguage.googleapis.com}
       LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-gemini-3.6-flash}
-      LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-5000}
+      LLM_MODEL: ${LLM_MODEL:-gemini-3.1-flash-lite}
+      LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-20000}
     ports:
       - "8081:8081"
       - "127.0.0.1:9091:9091"
