@@ -75,8 +75,8 @@ curl -s -o /tmp/ai-degraded.json -w '%{http_code}\n' --max-time 10 \
 docker compose start support-assistant-service
 ```
 
-See `README.md` ("Failure handling and degraded operation (US38)") for how this maps to
-ADR-011's failure scenarios.
+See `README.md` ("Failure handling demo (US38)") and ADR-011 in `docs/geral.md` for how this
+maps to the documented failure scenarios.
 
 ## 4. On failure
 

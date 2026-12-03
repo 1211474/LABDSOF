@@ -203,6 +203,55 @@ class SupportRequestApiIntegrationTest {
         assertThat(supportRequestRepository.count()).isEqualTo(1);
     }
 
+    @Test
+    void supportRequestResponseExposesOnlyTheMinimumFieldsNeededToAct() throws Exception {
+        String token = tokenFor("ana@example.com");
+        String id = createSupportRequest(token, anaContactId);
+
+        String body = mockMvc.perform(get("/api/v1/support-requests/" + id)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(body);
+        java.util.Set<String> topLevelFields = new java.util.HashSet<>();
+        root.fieldNames().forEachRemaining(topLevelFields::add);
+        assertThat(topLevelFields).containsExactlyInAnyOrder(
+                "id", "recipientContactId", "taskCategory", "coarseLocation", "neededAt",
+                "status", "notification", "createdAt");
+
+        java.util.Set<String> notificationFields = new java.util.HashSet<>();
+        root.get("notification").fieldNames().forEachRemaining(notificationFields::add);
+        assertThat(notificationFields).containsExactlyInAnyOrder(
+                "status", "attempts", "lastError", "deliveredAt");
+
+        NotificationOutbox outbox = outboxRepository.findBySupportRequest_Id(UUID.fromString(id)).orElseThrow();
+        assertThat(outbox.getMessage()).doesNotContain("Ana Silva", "+351910000001");
+    }
+
+    @Test
+    void rejectsUnexpectedFieldsSuchAsMedicalContextOnSupportRequestPayload() throws Exception {
+        String token = tokenFor("ana@example.com");
+
+        mockMvc.perform(post("/api/v1/support-requests")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "recipientContactId": "%s",
+                                  "taskCategory": "PHARMACY_PICKUP",
+                                  "coarseLocation": "Boavista",
+                                  "neededAt": "2026-12-01T10:00:00Z",
+                                  "medicalContext": "needs insulin"
+                                }
+                                """.formatted(anaContactId)))
+                .andExpect(status().isBadRequest());
+
+        assertThat(supportRequestRepository.count()).isZero();
+    }
+
     private String createSupportRequest(String token, UUID contactId) throws Exception {
         String body = mockMvc.perform(post("/api/v1/support-requests")
                         .header("Authorization", "Bearer " + token)
