@@ -62,6 +62,26 @@ npm run dev
 
 The frontend runs at <http://localhost:5173> and proxies `/api/v1/ai` to port 8081 and other `/api` calls to port 8080.
 
+## Failure handling demo (US38)
+
+The system degrades safely rather than failing hard — see ADR-011 in `docs/geral.md` for the
+full design. The one scenario wired into CI (`smoke-test` job) and the `verify-app` skill is the
+Support Assistant Service going down:
+
+```bash
+docker compose stop support-assistant-service
+
+# Core search still works.
+curl -fsS "http://localhost:3000/api/v1/services?type=PHARMACY&coarseLocation=Boavista"
+
+# AI navigation fails fast with an explicit 5xx instead of hanging.
+curl -i -X POST http://localhost:3000/api/v1/ai/navigate \
+  -H "Content-Type: application/json" \
+  -d '{"query":"pharmacies near Boavista"}'
+
+docker compose start support-assistant-service
+```
+
 ## Run the tests
 
 Backend:
