@@ -18,6 +18,17 @@ const services = [
   }
 ]
 
+async function openLoginPage() {
+  fireEvent.click(screen.getByRole('link', { name: 'Iniciar sessão' }))
+  await screen.findByRole('heading', { name: 'Aceder à conta' })
+  expect(window.location.hash).toBe('#/login')
+}
+
+async function openAssistantPage() {
+  fireEvent.click(screen.getByRole('link', { name: 'Assistente' }))
+  await screen.findByRole('heading', { name: 'Assistente de navegação' })
+}
+
 describe('App', () => {
   beforeEach(() => {
     global.fetch = vi.fn().mockResolvedValue({
@@ -29,6 +40,7 @@ describe('App', () => {
   afterEach(() => {
     cleanup()
     window.localStorage.clear()
+    window.history.replaceState({}, '', '/')
     vi.useRealTimers()
     vi.restoreAllMocks()
   })
@@ -38,6 +50,8 @@ describe('App', () => {
 
     expect(screen.getByRole('heading', { name: /carebnb/i, level: 1 })).toBeInTheDocument()
     expect(await screen.findByText('Farmácia da Boavista')).toBeInTheDocument()
+    expect(window.location.hash).toBe('#/servicos')
+    expect(document.title).toBe('Encontrar serviços | CareBnB')
     expect(screen.getByRole('link', { name: /ligar para farmácia da boavista/i }))
       .toHaveAttribute('href', 'tel:+351220000001')
     expect(screen.getByText('Estado Oficial')).toBeInTheDocument()
@@ -86,6 +100,7 @@ describe('App', () => {
 
     render(<App />)
     await screen.findByText('Fonte comunitária (não verificada)')
+    await openLoginPage()
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'admin@example.com' } })
     fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
@@ -154,6 +169,7 @@ describe('App', () => {
     })
 
     render(<App />)
+    await openLoginPage()
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'admin@example.com' } })
     fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
@@ -212,6 +228,7 @@ describe('App', () => {
 
     render(<App />)
     await screen.findByText('Farmácia da Boavista')
+    await openLoginPage()
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'admin@example.com' } })
     fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
@@ -229,6 +246,8 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Guardar dados públicos' }))
 
     expect(await screen.findByRole('status')).toHaveTextContent('dados públicos')
+    fireEvent.click(screen.getByRole('link', { name: 'Encontrar serviços' }))
+    await screen.findByRole('heading', { name: 'Pesquisar serviços de apoio' })
     expect(screen.getByRole('link', { name: updatedOrganisation.officialEmail }))
       .toHaveAttribute('href', `mailto:${updatedOrganisation.officialEmail}`)
     expect(screen.getByRole('link', { name: updatedOrganisation.officialPhone }))
@@ -291,6 +310,7 @@ describe('App', () => {
 
     render(<App />)
     expect(await screen.findByTestId('organisation-public-details')).toHaveTextContent('contact@example.org')
+    await openLoginPage()
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'admin@example.com' } })
     fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
@@ -318,6 +338,7 @@ describe('App', () => {
 
     render(<App />)
     await screen.findByText('Farmácia da Boavista')
+    await openLoginPage()
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'caregiver@example.com' } })
     fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
@@ -325,6 +346,205 @@ describe('App', () => {
     expect(await screen.findByText('Cuidador informal')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Verificação de organizações' }))
       .not.toBeInTheDocument()
+  })
+
+  it('lets an authenticated caregiver create a minimal support request for their emergency contact', async () => {
+    const neededAt = new Date(Date.now() + 24 * 60 * 60 * 1000)
+    const futureLocalDateTime = new Date(
+      neededAt.getTime() - neededAt.getTimezoneOffset() * 60_000
+    ).toISOString().slice(0, 16)
+    const caregiverProfile = {
+      id: 'caregiver-1',
+      displayName: 'Ana',
+      phoneNumber: '+351910000001',
+      coarseLocation: 'Boavista',
+      recipients: [],
+      emergencyContacts: [{
+        id: 'contact-1',
+        displayName: 'João',
+        phoneNumber: '+351910000002',
+        relationship: 'Irmão'
+      }]
+    }
+    const supportResponse = {
+      id: 'request-1',
+      status: 'CREATED',
+      notification: { status: 'PENDING', attempts: 0 }
+    }
+    let submittedRequest
+    global.fetch = vi.fn((url, options = {}) => {
+      if (url === '/api/v1/auth/login') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ token: 'caregiver-token', role: 'CAREGIVER', permissions: [] })
+        })
+      }
+      if (url === '/api/v1/caregivers/me') {
+        expect(options.headers).toEqual({ 'Content-Type': 'application/json', Authorization: 'Bearer caregiver-token' })
+        return Promise.resolve({ ok: true, json: async () => caregiverProfile })
+      }
+      if (url === '/api/v1/support-requests') {
+        submittedRequest = JSON.parse(options.body)
+        return Promise.resolve({ ok: true, json: async () => supportResponse })
+      }
+      return Promise.resolve({ ok: true, json: async () => services })
+    })
+
+    render(<App />)
+    await openLoginPage()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@example.com' } })
+    fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+
+    const requestForm = await screen.findByRole('form', { name: 'Pedir apoio' })
+    fireEvent.change(within(requestForm).getByLabelText('O que é necessário?'), {
+      target: { value: 'MEAL_PREPARATION' }
+    })
+    fireEvent.change(within(requestForm).getByLabelText('A quem pedir apoio?'), {
+      target: { value: 'contact-1' }
+    })
+    fireEvent.change(within(requestForm).getByPlaceholderText('Ex.: Boavista'), {
+      target: { value: 'Campanhã' }
+    })
+    fireEvent.change(within(requestForm).getByLabelText('Quando é necessária a ajuda?'), {
+      target: { value: futureLocalDateTime }
+    })
+    fireEvent.click(within(requestForm).getByRole('button', { name: 'Enviar pedido de apoio' }))
+
+    expect(await screen.findByText(/Pedido registado\. Estado: Pedido criado\./)).toBeInTheDocument()
+    expect(screen.getByText('Notificação pendente')).toBeInTheDocument()
+    expect(submittedRequest).toEqual({
+      recipientContactId: 'contact-1',
+      taskCategory: 'MEAL_PREPARATION',
+      coarseLocation: 'Campanhã',
+      neededAt: new Date(futureLocalDateTime).toISOString()
+    })
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/v1/support-requests',
+      expect.objectContaining({
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer caregiver-token'
+        }
+      })
+    )
+  })
+
+  it('switches between service and caregiver views and supports larger text', async () => {
+    global.fetch = vi.fn((url) => {
+      if (url === '/api/v1/auth/login') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ token: 'caregiver-token', role: 'CAREGIVER', permissions: [] })
+        })
+      }
+      if (url === '/api/v1/caregivers/me') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            id: 'caregiver-1',
+            displayName: 'Ana',
+            phoneNumber: '+351910000001',
+            coarseLocation: 'Boavista',
+            recipients: [],
+            emergencyContacts: []
+          })
+        })
+      }
+      return Promise.resolve({ ok: true, json: async () => services })
+    })
+
+    render(<App />)
+    await openLoginPage()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@example.com' } })
+    fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+
+    expect(await screen.findByRole('heading', { name: 'Perfil do cuidador' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'A minha rede' })).toHaveAttribute('aria-current', 'page')
+
+    fireEvent.click(screen.getByRole('link', { name: 'Assistente' }))
+    expect(await screen.findByRole('heading', { name: 'Assistente de navegação' }))
+      .toBeInTheDocument()
+    expect(window.location.hash).toBe('#/assistente')
+    expect(screen.queryByRole('heading', { name: 'Pesquisar serviços de apoio' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('link', { name: 'Encontrar serviços' }))
+    expect(await screen.findByRole('heading', { name: 'Pesquisar serviços de apoio' }))
+      .toBeInTheDocument()
+    expect(window.location.hash).toBe('#/servicos')
+    expect(screen.queryByRole('heading', { name: 'Perfil do cuidador' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Aumentar texto' }))
+    expect(document.documentElement).toHaveClass('large-text')
+  })
+
+  it('gives provider management its own URL, separate from the service directory', async () => {
+    global.fetch = vi.fn((url) => {
+      if (url === '/api/v1/auth/login') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ token: 'provider-token', role: 'PROVIDER', permissions: [] })
+        })
+      }
+      if (url === '/api/v1/services/provider/me') {
+        return Promise.resolve({ ok: true, json: async () => [] })
+      }
+      return Promise.resolve({ ok: true, json: async () => services })
+    })
+
+    render(<App />)
+    await openLoginPage()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'provider@example.com' } })
+    fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+
+    expect(await screen.findByText('Nenhum serviço está associado à sua organização.'))
+      .toBeInTheDocument()
+    expect(window.location.hash).toBe('#/prestador')
+    expect(screen.queryByRole('heading', { name: 'Pesquisar serviços de apoio' }))
+      .not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('link', { name: 'Encontrar serviços' }))
+    expect(await screen.findByRole('heading', { name: 'Pesquisar serviços de apoio' }))
+      .toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Área de prestador' })).not.toBeInTheDocument()
+  })
+
+  it('requires an emergency contact before allowing a support request', async () => {
+    global.fetch = vi.fn((url) => {
+      if (url === '/api/v1/auth/login') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ token: 'caregiver-token', role: 'CAREGIVER', permissions: [] })
+        })
+      }
+      if (url === '/api/v1/caregivers/me') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            id: 'caregiver-1',
+            displayName: 'Ana',
+            phoneNumber: '+351910000001',
+            coarseLocation: 'Boavista',
+            recipients: [],
+            emergencyContacts: []
+          })
+        })
+      }
+      return Promise.resolve({ ok: true, json: async () => services })
+    })
+
+    render(<App />)
+    await openLoginPage()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@example.com' } })
+    fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+
+    const requestForm = await screen.findByRole('form', { name: 'Pedir apoio' })
+    expect(within(requestForm).getByText(/adicione primeiro um contacto de emergência/i)).toBeInTheDocument()
+    expect(within(requestForm).getByRole('button', { name: 'Enviar pedido de apoio' })).toBeDisabled()
   })
 
   it('does not offer a call link when a service has no phone number', async () => {
@@ -405,6 +625,7 @@ describe('App', () => {
 
     render(<App />)
     await screen.findByText('Farmácia da Boavista')
+    await openAssistantPage()
 
     fireEvent.change(screen.getByLabelText(/qual é a sua necessidade/i), {
       target: { value: 'farmácias abertas perto da Boavista' }
@@ -459,6 +680,7 @@ describe('App', () => {
 
     render(<App />)
     await screen.findByText('Farmácia da Boavista')
+    await openAssistantPage()
 
     fireEvent.change(screen.getByLabelText(/qual é a sua necessidade/i), {
       target: { value: 'é uma emergência' }
@@ -484,6 +706,7 @@ describe('App', () => {
 
     render(<App />)
     await screen.findByText('Farmácia da Boavista')
+    await openAssistantPage()
     fireEvent.change(screen.getByLabelText(/qual é a sua necessidade/i), {
       target: { value: 'farmácias' }
     })
@@ -494,8 +717,10 @@ describe('App', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/assistente.*indisponível/i)
     expect(screen.queryByText('Resposta anterior')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: /usar a pesquisa normal/i }))
-      .toHaveAttribute('href', '#search-title')
+      .toHaveAttribute('href', '#/servicos')
 
+    fireEvent.click(screen.getByRole('link', { name: /usar a pesquisa normal/i }))
+    await screen.findByRole('heading', { name: 'Pesquisar serviços de apoio' })
     fireEvent.change(screen.getByLabelText('Zona'), { target: { value: 'Boavista' } })
     fireEvent.click(screen.getByRole('button', { name: /^pesquisar$/i }))
     expect(await screen.findByText('Farmácia da Boavista')).toBeInTheDocument()
@@ -511,6 +736,7 @@ describe('App', () => {
 
     render(<App />)
     await screen.findByText('Farmácia da Boavista')
+    await openAssistantPage()
     vi.useFakeTimers()
     fireEvent.change(screen.getByLabelText(/qual é a sua necessidade/i), {
       target: { value: 'farmácias' }
@@ -522,7 +748,7 @@ describe('App', () => {
 
     expect(screen.getByRole('alert')).toHaveTextContent(/demorou demasiado tempo/i)
     expect(screen.getByRole('link', { name: /usar a pesquisa normal/i }))
-      .toHaveAttribute('href', '#search-title')
+      .toHaveAttribute('href', '#/servicos')
     expect(screen.getByRole('button', { name: /procurar ajuda/i })).toBeEnabled()
   })
 })

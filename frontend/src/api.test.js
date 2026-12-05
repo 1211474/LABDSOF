@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   assignProviderOrganisation,
   askNavigator,
+  createSupportRequest,
   fetchAdminOrganisations,
   fetchAdminProviders,
   setOrganisationVerification,
@@ -40,10 +41,58 @@ describe('askNavigator', () => {
   })
 })
 
-describe('setOrganisationVerification', () => {
+describe('authenticated API requests', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     window.localStorage.clear()
+  })
+
+  describe('createSupportRequest', () => {
+    afterEach(() => {
+      vi.restoreAllMocks()
+      window.localStorage.clear()
+    })
+
+    it('submits the minimal support request fields with the caregiver token', async () => {
+      window.localStorage.setItem('carebnb.token', 'caregiver-token')
+      const request = {
+        recipientContactId: 'contact-1',
+        taskCategory: 'MEAL_PREPARATION',
+        coarseLocation: 'Boavista',
+        neededAt: '2026-12-05T10:00:00.000Z'
+      }
+      const responseBody = {
+        id: 'request-1',
+        status: 'CREATED',
+        notification: { status: 'PENDING', attempts: 0 }
+      }
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => responseBody
+      })
+
+      await expect(createSupportRequest(request)).resolves.toEqual(responseBody)
+      expect(global.fetch).toHaveBeenCalledWith(
+        '/api/v1/support-requests',
+        expect.objectContaining({
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer caregiver-token'
+          },
+          body: JSON.stringify(request)
+        })
+      )
+    })
+
+    it('surfaces errors returned by the support request API', async () => {
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        json: async () => ({ detail: 'Contacto de apoio não encontrado' })
+      })
+
+      await expect(createSupportRequest({})).rejects.toThrow('Contacto de apoio não encontrado')
+    })
   })
 
   it('sends an authenticated verification update', async () => {
