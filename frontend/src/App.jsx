@@ -82,6 +82,30 @@ const SUPPORT_REQUEST_STATUS_LABELS = {
   NOTIFICATION_FAILED: 'Notificação não enviada'
 }
 
+const QUICK_SERVICE_FILTERS = [
+  ['PHARMACY', 'Farmácias'],
+  ['ADAPTED_TRANSPORT', 'Transporte adaptado'],
+  ['HOME_SUPPORT', 'Apoio ao domicílio']
+]
+
+const TOOL_ROUTES = {
+  services: '/servicos',
+  assistant: '/assistente',
+  network: '/rede',
+  provider: '/prestador',
+  admin: '/administracao',
+  login: '/login'
+}
+
+const TOOL_TITLES = {
+  services: 'Encontrar serviços',
+  assistant: 'Assistente',
+  network: 'A minha rede',
+  provider: 'Os meus serviços',
+  admin: 'Administração',
+  login: 'Iniciar sessão'
+}
+
 const NOTIFICATION_STATUS_LABELS = {
   PENDING: 'Notificação pendente',
   PROCESSING: 'Notificação a ser enviada',
@@ -197,8 +221,170 @@ function publicOrganisationFields(organisation) {
   }
 }
 
+function viewForRole(role) {
+  if (role === 'CAREGIVER') return 'network'
+  if (role === 'PROVIDER') return 'provider'
+  if (role === 'PLATFORM_ADMIN') return 'admin'
+  return 'services'
+}
+
+function viewFromHash(hash) {
+  const route = hash.slice(1)
+  return Object.entries(TOOL_ROUTES).find(([, path]) => path === route)?.[0] ?? 'services'
+}
+
+function NavigationIcon({ name, className = 'h-5 w-5 shrink-0' }) {
+  return (
+    <svg
+      aria-hidden="true"
+      className={className}
+      fill="none"
+      focusable="false"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="2"
+      viewBox="0 0 24 24"
+    >
+      {name === 'services' ? (
+        <>
+          <circle cx="10.5" cy="10.5" r="6.5" />
+          <path d="m16 16 4 4" />
+        </>
+      ) : name === 'network' ? (
+        <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z" />
+      ) : name === 'provider' ? (
+        <>
+          <path d="M3 21h18M5 21V7l7-4 7 4v14M9 10h.01M15 10h.01M9 14h.01M15 14h.01M10 21v-3h4v3" />
+        </>
+      ) : name === 'assistant' ? (
+        <>
+          <path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H7l-4 2v-6a7.5 7.5 0 1 1 17-3.5Z" />
+          <path d="M9 11h.01M12.5 11h.01M16 11h.01" />
+        </>
+      ) : name === 'login' ? (
+        <>
+          <rect x="4" y="10" width="16" height="11" rx="2" />
+          <path d="M8 10V7a4 4 0 1 1 8 0v3m-4 5v2" />
+        </>
+      ) : (
+        <>
+          <path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4m0-12.8L17 7M7 17l-1.4 1.4" />
+          <circle cx="12" cy="12" r="5" />
+        </>
+      )}
+    </svg>
+  )
+}
+
+function ToolIllustration({ name }) {
+  return (
+    <svg
+      aria-hidden="true"
+      className="h-28 w-36 shrink-0 sm:h-32 sm:w-40"
+      fill="none"
+      focusable="false"
+      viewBox="0 0 160 120"
+    >
+      <rect x="5" y="5" width="150" height="110" rx="28" fill="#ECFDF5" />
+      {name === 'services' ? (
+        <>
+          <rect x="35" y="28" width="62" height="56" rx="9" fill="#fff" stroke="#065F46" strokeWidth="4" />
+          <path d="M49 46h34m-34 14h22" stroke="#10B981" strokeLinecap="round" strokeWidth="5" />
+          <circle cx="108" cy="75" r="19" fill="#FDE68A" stroke="#78350F" strokeWidth="4" />
+          <path d="m122 89 12 12m-27-26h2m-1-1v2" stroke="#78350F" strokeLinecap="round" strokeWidth="4" />
+        </>
+      ) : name === 'assistant' ? (
+        <>
+          <path d="M33 30h77a13 13 0 0 1 13 13v30a13 13 0 0 1-13 13H68l-22 15V86h-13a13 13 0 0 1-13-13V43a13 13 0 0 1 13-13Z" fill="#fff" stroke="#075985" strokeWidth="4" />
+          <path d="M49 56h2m14 0h2m14 0h2" stroke="#0284C7" strokeLinecap="round" strokeWidth="7" />
+          <path d="m126 24 3 8 8 3-8 3-3 8-3-8-8-3 8-3 3-8Z" fill="#FBBF24" />
+        </>
+      ) : name === 'network' ? (
+        <>
+          <circle cx="51" cy="48" r="15" fill="#A7F3D0" stroke="#065F46" strokeWidth="4" />
+          <circle cx="108" cy="48" r="15" fill="#BFDBFE" stroke="#1E40AF" strokeWidth="4" />
+          <path d="M24 91a27 27 0 0 1 54 0m3 0a27 27 0 0 1 54 0" stroke="#065F46" strokeLinecap="round" strokeWidth="5" />
+          <path d="M80 60c-7-10-22-2-15 9l15 14 15-14c7-11-8-19-15-9Z" fill="#059669" />
+        </>
+      ) : name === 'provider' ? (
+        <>
+          <path d="M34 52h92v48H34V52Z" fill="#fff" stroke="#92400E" strokeWidth="4" />
+          <path d="m29 52 10-22h82l10 22" fill="#FDE68A" stroke="#92400E" strokeLinejoin="round" strokeWidth="4" />
+          <path d="M38 52c0 10 16 10 16 0 0 10 16 10 16 0 0 10 16 10 16 0 0 10 16 10 16 0 0 10 16 10 16 0" stroke="#92400E" strokeWidth="4" />
+          <path d="M70 100V75h20v25" stroke="#92400E" strokeWidth="4" />
+        </>
+      ) : name === 'admin' ? (
+        <>
+          <path d="m80 22 42 15v27c0 23-17 39-42 51-25-12-42-28-42-51V37l42-15Z" fill="#fff" stroke="#5B21B6" strokeWidth="5" />
+          <path d="m61 62 13 13 26-28" stroke="#7C3AED" strokeLinecap="round" strokeLinejoin="round" strokeWidth="7" />
+        </>
+      ) : (
+        <>
+          <rect x="41" y="53" width="78" height="48" rx="9" fill="#fff" stroke="#075985" strokeWidth="5" />
+          <path d="M57 53V40a23 23 0 0 1 46 0v13m-23 19v10" stroke="#075985" strokeLinecap="round" strokeWidth="5" />
+        </>
+      )}
+    </svg>
+  )
+}
+
+function ToolHeading({ name, title, description }) {
+  return (
+    <section className="mb-6 flex flex-col items-center justify-between gap-4 rounded-2xl border-2 border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:px-7">
+      <div>
+        <p className="font-bold uppercase tracking-wider text-emerald-800">CareBnB · Ferramentas de apoio</p>
+        <h2 className="mt-1 text-2xl font-black text-slate-950 sm:text-3xl">{title}</h2>
+        <p className="mt-2 max-w-2xl text-slate-800">{description}</p>
+      </div>
+      <ToolIllustration name={name} />
+    </section>
+  )
+}
+
+function AccessPrompt({ name, title }) {
+  return (
+    <section className="mb-8 flex flex-col items-center gap-4 rounded-2xl border-2 border-sky-800 bg-sky-50 p-6 text-center sm:flex-row sm:text-left">
+      <ToolIllustration name={name} />
+      <div>
+        <h2 className="text-2xl font-bold">{title}</h2>
+        <p className="mt-2">Inicie sessão com uma conta autorizada para aceder a esta ferramenta.</p>
+        <a
+          className="mt-3 inline-flex min-h-12 items-center gap-2 rounded-xl bg-sky-900 px-5 py-3 font-bold text-white hover:bg-sky-950"
+          href={`#${TOOL_ROUTES.login}`}
+        >
+          <NavigationIcon name="login" />
+          Iniciar sessão
+        </a>
+      </div>
+    </section>
+  )
+}
+
+function CareIllustration() {
+  return (
+    <svg
+      aria-hidden="true"
+      className="h-40 w-40 shrink-0 sm:h-52 sm:w-52"
+      fill="none"
+      focusable="false"
+      viewBox="0 0 200 200"
+    >
+      <circle cx="100" cy="100" r="92" fill="#D1FAE5" />
+      <path d="M43 96 100 48l57 48v58H43V96Z" fill="#fff" stroke="#064E3B" strokeWidth="6" />
+      <path d="M84 154v-39a16 16 0 0 1 32 0v39" fill="#A7F3D0" stroke="#064E3B" strokeWidth="6" />
+      <path d="M100 89c-5-8-17-2-12 7l12 12 12-12c5-9-7-15-12-7Z" fill="#047857" />
+      <path d="M35 155h130" stroke="#064E3B" strokeLinecap="round" strokeWidth="6" />
+      <circle cx="157" cy="48" r="17" fill="#FDE68A" />
+      <path d="M153 48h8m-4-4v8" stroke="#78350F" strokeLinecap="round" strokeWidth="3" />
+    </svg>
+  )
+}
+
 export default function App() {
   const [authUser, setAuthUser] = useState(null)
+  const [activeView, setActiveView] = useState(() => viewFromHash(window.location.hash))
+  const [largeText, setLargeText] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [authError, setAuthError] = useState('')
@@ -262,6 +448,33 @@ export default function App() {
   const [assistantError, setAssistantError] = useState('')
   const [assistantLoading, setAssistantLoading] = useState(false)
 
+  useEffect(() => {
+    document.documentElement.classList.toggle('large-text', largeText)
+    return () => document.documentElement.classList.remove('large-text')
+  }, [largeText])
+
+  useEffect(() => {
+    const handleHashChange = () => setActiveView(viewFromHash(window.location.hash))
+    window.addEventListener('hashchange', handleHashChange)
+    if (!window.location.hash) {
+      window.location.hash = TOOL_ROUTES.services
+    }
+    return () => window.removeEventListener('hashchange', handleHashChange)
+  }, [])
+
+  useEffect(() => {
+    document.title = `${TOOL_TITLES[activeView]} | CareBnB`
+  }, [activeView])
+
+  function navigateToView(view) {
+    const hash = `#${TOOL_ROUTES[view] ?? TOOL_ROUTES.services}`
+    if (window.location.hash === hash) {
+      setActiveView(view)
+    } else {
+      window.location.hash = hash
+    }
+  }
+
   async function loadServices(filters = {}) {
     setLoading(true)
     setError('')
@@ -289,6 +502,9 @@ export default function App() {
     fetchCurrentUser(token)
       .then((user) => {
         setAuthUser(user)
+        if (viewFromHash(window.location.hash) === 'login') {
+          navigateToView(viewForRole(user.role))
+        }
         if (user.role === 'CAREGIVER') void loadCareProfile()
       })
       .catch(() => {
@@ -401,6 +617,7 @@ export default function App() {
       const result = await login(email.trim(), password)
       window.localStorage.setItem('carebnb.token', result.token)
       setAuthUser({ email: email.trim(), role: result.role, permissions: result.permissions ?? [] })
+      navigateToView(viewForRole(result.role))
       if (result.role === 'CAREGIVER') void loadCareProfile()
       setPassword('')
     } catch (requestError) {
@@ -435,6 +652,7 @@ export default function App() {
   function handleLogout() {
     window.localStorage.removeItem('carebnb.token')
     setAuthUser(null)
+    navigateToView('login')
     setAdminOrganisations([])
     setOrganisationDrafts({})
     setCareProfile(null)
@@ -614,6 +832,12 @@ export default function App() {
   function handleSearch(event) {
     event.preventDefault()
     void loadServices({ type, coarseLocation: location })
+  }
+
+  function handleQuickFilter(nextType) {
+    setType(nextType)
+    navigateToView('services')
+    void loadServices({ type: nextType, coarseLocation: location })
   }
 
   async function handleViewDetails(serviceId) {
@@ -825,69 +1049,190 @@ export default function App() {
   }
 
   return (
-    <main className="mx-auto min-h-screen max-w-4xl px-4 py-8 sm:px-6">
-      <header className="mb-8">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h1 className="mt-2 text-3xl font-black leading-tight sm:text-4xl">CareBnB</h1>
-            <p className="mt-3 max-w-2xl text-slate-700">
-              Encontre serviços locais de apoio e confirme sempre a disponibilidade por telefone.
-            </p>
-          </div>
-          {authUser ? (
-            <div className="rounded-xl border-2 border-emerald-700 bg-emerald-50 p-3 text-right">
-              <p className="font-semibold">{authUser.email}</p>
-              <p className="text-sm">{ROLE_LABELS[authUser.role] ?? 'Utilizador'}</p>
-              <button className="mt-2 font-bold underline" type="button" onClick={handleLogout}>
-                Terminar sessão
-              </button>
+    <main className="mx-auto min-h-screen max-w-6xl px-4 py-5 sm:px-6 sm:py-8">
+      <header className="mb-7">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <span className="grid h-12 w-12 place-items-center rounded-2xl bg-emerald-900 text-white">
+              <NavigationIcon name="network" />
+            </span>
+            <div>
+              <h1 className="text-3xl font-black leading-tight sm:text-4xl">CareBnB</h1>
+              <p className="text-sm font-semibold text-slate-700">Rede de apoio a cuidadores informais</p>
             </div>
-          ) : null}
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              aria-pressed={largeText}
+              className="min-h-12 rounded-xl border-2 border-slate-700 bg-white px-4 py-2 font-bold text-slate-950 hover:bg-slate-100"
+              onClick={() => setLargeText((current) => !current)}
+              type="button"
+            >
+              {largeText ? 'Reduzir texto' : 'Aumentar texto'}
+            </button>
+            {authUser ? (
+              <div className="rounded-xl border-2 border-emerald-700 bg-emerald-50 px-4 py-2">
+                <p className="font-semibold">{authUser.email}</p>
+                <p className="text-sm">{ROLE_LABELS[authUser.role] ?? 'Utilizador'}</p>
+                <button
+                  className="inline-flex min-h-12 items-center font-bold underline"
+                  type="button"
+                  onClick={handleLogout}
+                >
+                  Terminar sessão
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        {activeView === 'services' ? (
+          <section className="relative flex flex-col items-center justify-between gap-5 overflow-hidden rounded-3xl bg-emerald-950 px-6 py-7 text-white shadow-lg sm:flex-row sm:px-10 sm:py-9">
+            <div className="relative z-10 max-w-2xl">
+              <p className="font-bold uppercase tracking-[0.16em] text-emerald-200">Apoio simples, perto de si</p>
+              <h2 className="mt-2 text-3xl font-black leading-tight sm:text-4xl">
+                Mais apoio para cuidar, todos os dias.
+              </h2>
+              <p className="mt-3 max-w-xl text-lg text-emerald-50">
+                Encontre serviços locais, organize a sua rede de confiança e saiba sempre como pedir ajuda.
+              </p>
+              <a
+                className="mt-5 inline-flex min-h-12 items-center rounded-xl bg-white px-5 py-3 font-bold text-emerald-950 hover:bg-emerald-100"
+                href={`#${TOOL_ROUTES.services}`}
+              >
+                Explorar serviços
+              </a>
+            </div>
+            <CareIllustration />
+          </section>
+        ) : null}
+
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+          <nav aria-label="Áreas da plataforma" className="flex flex-wrap gap-2">
+            {[
+              { id: 'services', label: 'Encontrar serviços', icon: 'services', visible: true },
+              { id: 'assistant', label: 'Assistente', icon: 'assistant', visible: authUser?.role !== 'PROVIDER' },
+              { id: 'network', label: 'A minha rede', icon: 'network', visible: authUser?.role === 'CAREGIVER' },
+              { id: 'provider', label: 'Os meus serviços', icon: 'provider', visible: authUser?.role === 'PROVIDER' },
+              { id: 'admin', label: 'Administração', icon: 'admin', visible: authUser?.role === 'PLATFORM_ADMIN' },
+              { id: 'login', label: 'Iniciar sessão', icon: 'login', visible: !authUser }
+            ].filter((item) => item.visible).map((item) => (
+              <a
+                key={item.id}
+                aria-current={activeView === item.id ? 'page' : undefined}
+                className={`inline-flex min-h-12 items-center gap-2 rounded-xl border-2 px-4 py-2 font-bold ${
+                  activeView === item.id
+                    ? 'border-emerald-950 bg-emerald-950 text-white'
+                    : 'border-slate-300 bg-white text-slate-900 hover:bg-emerald-50'
+                }`}
+                href={`#${TOOL_ROUTES[item.id]}`}
+              >
+                <NavigationIcon name={item.icon} />
+                {item.label}
+              </a>
+            ))}
+          </nav>
+          <p className="text-sm font-semibold text-slate-700">
+            Informação de disponibilidade deve ser confirmada diretamente.
+          </p>
         </div>
       </header>
 
-      {!authUser ? (
-        <section className="mb-8 rounded-2xl border-2 border-sky-800 bg-sky-50 p-5" aria-labelledby="login-title">
-          <h2 id="login-title" className="text-2xl font-bold">Iniciar sessão</h2>
-          <p className="mt-2 text-slate-700">
-            Entre com a sua conta para aceder às funcionalidades protegidas.
-          </p>
-          <form className="mt-4 grid gap-4 sm:grid-cols-[1fr_1fr_auto]" onSubmit={handleLogin}>
-            <label>
-              <span className="block font-semibold">Email</span>
-              <input
-                className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                type="email"
-                autoComplete="email"
-                required
-              />
-            </label>
-            <label>
-              <span className="block font-semibold">Palavra-passe</span>
-              <input
-                className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                type="password"
-                autoComplete="current-password"
-                required
-              />
-            </label>
-            <button
-              className="min-h-12 self-end rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 disabled:opacity-60"
-              type="submit"
-              disabled={authLoading}
-            >
-              {authLoading ? 'A entrar...' : 'Entrar'}
-            </button>
-          </form>
-          {authError ? <p className="mt-4 font-semibold text-red-950" role="alert">{authError}</p> : null}
-        </section>
-      ) : null}
+      <div id="view-login" hidden={activeView !== 'login'}>
+        {!authUser ? (
+          <>
+            <ToolHeading
+              name="login"
+              title="Iniciar sessão"
+              description="Entre na sua conta para gerir a sua rede ou as ferramentas da sua organização."
+            />
+            <section className="mb-6 rounded-2xl border-2 border-sky-800 bg-sky-50 p-5" aria-labelledby="login-title">
+              <h2 id="login-title" className="text-2xl font-bold">Aceder à conta</h2>
+              <p className="mt-2 text-slate-700">
+                As permissões são verificadas pelo servidor quando utiliza cada funcionalidade.
+              </p>
+              <form className="mt-4 grid gap-4 sm:grid-cols-[1fr_1fr_auto]" onSubmit={handleLogin}>
+                <label>
+                  <span className="block font-semibold">Email</span>
+                  <input
+                    className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    type="email"
+                    autoComplete="email"
+                    required
+                  />
+                </label>
+                <label>
+                  <span className="block font-semibold">Palavra-passe</span>
+                  <input
+                    className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    type="password"
+                    autoComplete="current-password"
+                    required
+                  />
+                </label>
+                <button
+                  className="min-h-12 self-end rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 disabled:opacity-60"
+                  type="submit"
+                  disabled={authLoading}
+                >
+                  {authLoading ? 'A entrar...' : 'Entrar'}
+                </button>
+              </form>
+              {authError ? <p className="mt-4 font-semibold text-red-950" role="alert">{authError}</p> : null}
+            </section>
+          </>
+        ) : (
+          <section className="mb-6 flex flex-col items-center gap-4 rounded-2xl border-2 border-emerald-800 bg-emerald-50 p-6 text-center sm:flex-row sm:text-left">
+            <ToolIllustration name="login" />
+            <div>
+              <h2 className="text-2xl font-bold">A sessão já está iniciada.</h2>
+              <p className="mt-2">Aceda à sua área para continuar.</p>
+              <a
+                className="mt-3 inline-flex min-h-12 items-center gap-2 rounded-xl bg-emerald-900 px-5 py-3 font-bold text-white"
+                href={`#${TOOL_ROUTES[viewForRole(authUser.role)]}`}
+              >
+                <NavigationIcon name={viewForRole(authUser.role)} />
+                Continuar
+              </a>
+            </div>
+          </section>
+        )}
+      </div>
 
+      <section
+        className="mb-6 grid gap-4 rounded-2xl border-2 border-red-800 bg-red-50 p-5 sm:grid-cols-[1fr_auto_auto] sm:items-center"
+        aria-labelledby="emergency-title"
+      >
+        <div>
+          <h2 id="emergency-title" className="text-xl font-black text-red-950">Precisa de ajuda urgente?</h2>
+          <p className="mt-1 text-slate-900">Em perigo imediato, ligue 112. Para aconselhamento de saúde, contacte o SNS 24.</p>
+        </div>
+        <a
+          className="inline-flex min-h-12 items-center justify-center rounded-xl bg-red-800 px-5 py-3 text-lg font-bold text-white hover:bg-red-950"
+          href="tel:112"
+        >
+          Ligar 112
+        </a>
+        <a
+          className="inline-flex min-h-12 items-center justify-center rounded-xl border-2 border-red-800 bg-white px-5 py-3 font-bold text-red-950 hover:bg-red-100"
+          href="tel:808242424"
+        >
+          SNS 24 · 808 24 24 24
+        </a>
+      </section>
+
+      <div id="view-admin" hidden={activeView !== 'admin'}>
       {authUser?.role === 'PLATFORM_ADMIN' ? (
+        <>
+        <ToolHeading
+          name="admin"
+          title="Administração de organizações"
+          description="Verifique organizações, atualize contactos públicos e associe prestadores."
+        />
         <section
           className="mb-8 rounded-2xl border-2 border-violet-800 bg-violet-50 p-5"
           aria-labelledby="organisation-verification-title"
@@ -1102,9 +1447,20 @@ export default function App() {
             )}
           </div>
         </section>
-      ) : null}
+        </>
+      ) : (
+        <AccessPrompt name="admin" title="Administração da plataforma" />
+      )}
+      </div>
 
+      <div id="view-network" hidden={activeView !== 'network'}>
       {authUser?.role === 'CAREGIVER' ? (
+        <>
+        <ToolHeading
+          name="network"
+          title="A minha rede de apoio"
+          description="Mantenha o seu perfil, os contactos de confiança e os pedidos de apoio num só lugar."
+        />
         <section className="mb-8 rounded-2xl border-2 border-emerald-800 bg-emerald-50 p-5" aria-labelledby="profile-title">
           <h2 id="profile-title" className="text-2xl font-bold">Perfil do cuidador</h2>
           <p className="mt-2 text-slate-800">
@@ -1228,14 +1584,14 @@ export default function App() {
                       </div>
                       <div className="flex gap-2">
                         <button
-                          className="rounded-lg border-2 border-sky-700 px-3 py-2 font-bold text-sky-900"
+                          className="inline-flex min-h-12 items-center rounded-lg border-2 border-sky-700 px-3 py-2 font-bold text-sky-900"
                           type="button"
                           onClick={() => startEditingRecipient(recipient)}
                         >
                           Editar
                         </button>
                         <button
-                          className="rounded-lg border-2 border-red-700 px-3 py-2 font-bold text-red-900"
+                          className="inline-flex min-h-12 items-center rounded-lg border-2 border-red-700 px-3 py-2 font-bold text-red-900"
                           type="button"
                           onClick={() => void handleRemoveRecipient(recipient.id)}
                         >
@@ -1323,23 +1679,23 @@ export default function App() {
                           {contact.phoneNumber}{contact.relationship ? ` · ${contact.relationship}` : ''}
                         </p>
                       </div>
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
                         <a
-                          className="rounded-lg border-2 border-emerald-700 px-3 py-2 font-bold text-emerald-900"
+                          className="inline-flex min-h-12 items-center rounded-lg border-2 border-emerald-700 px-3 py-2 font-bold text-emerald-900"
                           href={`tel:${contact.phoneNumber}`}
                           aria-label={`Ligar para ${contact.displayName}`}
                         >
                           Ligar
                         </a>
                         <button
-                          className="rounded-lg border-2 border-sky-700 px-3 py-2 font-bold text-sky-900"
+                          className="inline-flex min-h-12 items-center rounded-lg border-2 border-sky-700 px-3 py-2 font-bold text-sky-900"
                           type="button"
                           onClick={() => startEditingContact(contact)}
                         >
                           Editar
                         </button>
                         <button
-                          className="rounded-lg border-2 border-red-700 px-3 py-2 font-bold text-red-900"
+                          className="inline-flex min-h-12 items-center rounded-lg border-2 border-red-700 px-3 py-2 font-bold text-red-900"
                           type="button"
                           onClick={() => void handleRemoveContact(contact.id)}
                         >
@@ -1450,19 +1806,46 @@ export default function App() {
             </form>
           ) : null}
         </section>
-      ) : null}
+        </>
+      ) : (
+        <AccessPrompt name="network" title="A minha rede de apoio" />
+      )}
+      </div>
 
-      <section className="mb-8 rounded-2xl border-2 border-sky-800 bg-sky-50 p-5" aria-labelledby="emergency-title">
-        <h2 id="emergency-title" className="text-xl font-bold">
-          Em emergência
-        </h2>
-        <p className="mt-2 text-slate-800">
-          Ligue <a className="font-bold underline" href="tel:112">112</a>. Para aconselhamento de saúde,
-          ligue <a className="font-bold underline" href="tel:808242424">SNS 24 (808 24 24 24)</a>.
-        </p>
-      </section>
-
+      <div
+        id="view-tools"
+        hidden={!['services', 'assistant', 'provider'].includes(activeView)}
+      >
+      <div hidden={activeView !== 'services'}>
+      <ToolHeading
+        name="services"
+        title="Encontrar serviços locais"
+        description="Pesquise por tipo de apoio ou zona e confirme sempre os detalhes diretamente com o serviço."
+      />
+      <div className="mb-6 rounded-2xl border-2 border-emerald-800 bg-emerald-50 p-5">
+        <h2 className="text-xl font-bold text-emerald-950">Atalhos de pesquisa</h2>
+        <p className="mt-1 text-slate-800">Escolha uma necessidade frequente para ver opções no diretório.</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {QUICK_SERVICE_FILTERS.map(([serviceType, label]) => (
+            <button
+              key={serviceType}
+              className="min-h-12 rounded-xl border-2 border-emerald-800 bg-white px-4 py-2 font-bold text-emerald-950 hover:bg-emerald-100"
+              onClick={() => handleQuickFilter(serviceType)}
+              type="button"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      </div>
       {authUser?.role !== 'PROVIDER' ? (
+      <div hidden={activeView !== 'assistant'}>
+      <ToolHeading
+        name="assistant"
+        title="Assistente de navegação"
+        description="Descreva em linguagem simples o tipo de apoio que procura. As respostas usam informação verificada do diretório."
+      />
       <section className="mb-8 rounded-2xl border-2 border-slate-300 bg-white p-5" aria-labelledby="assistant-title">
         <h2 id="assistant-title" className="text-2xl font-bold">
           Peça ajuda em linguagem simples
@@ -1494,7 +1877,7 @@ export default function App() {
         {assistantError ? (
           <div className="mt-4 rounded-xl border-2 border-red-700 bg-red-50 p-4 font-semibold text-red-950" role="alert">
             <p>{assistantError}</p>
-            <a className="mt-2 inline-block underline" href="#search-title">
+            <a className="mt-2 inline-flex min-h-12 items-center underline" href={`#${TOOL_ROUTES.services}`}>
               Usar a pesquisa normal de serviços
             </a>
           </div>
@@ -1509,7 +1892,7 @@ export default function App() {
                 <ul className="mt-2 space-y-1">
                   {assistantResult.refusal.contacts?.map((contact) => (
                     <li key={contact.uri}>
-                      <a className="font-bold underline" href={contact.uri}>
+                      <a className="inline-flex min-h-12 items-center font-bold underline" href={contact.uri}>
                         {contact.label} ({contact.phoneNumber})
                       </a>
                     </li>
@@ -1565,7 +1948,16 @@ export default function App() {
           </div>
         ) : null}
       </section>
+      </div>
+      ) : activeView === 'assistant' ? (
+        <AccessPrompt name="assistant" title="Assistente de navegação" />
       ) : (
+      <div hidden={activeView !== 'provider'}>
+      <ToolHeading
+        name="provider"
+        title="Área de prestador"
+        description="Atualize o estado, o horário e os avisos dos serviços associados à sua organização."
+      />
         <section className="mb-8 rounded-2xl border-2 border-amber-700 bg-amber-50 p-5" aria-labelledby="provider-access-title">
           <h2 id="provider-access-title" className="text-xl font-bold">Área de prestador</h2>
           {providerServices === null ? (
@@ -1642,8 +2034,10 @@ export default function App() {
             </div>
           )}
         </section>
+      </div>
       )}
 
+      <div hidden={activeView !== 'services'}>
       <section className="mb-8" aria-labelledby="search-title">
         <h2 id="search-title" tabIndex="-1" className="text-2xl font-bold">
           Pesquisar serviços de apoio
@@ -1688,7 +2082,7 @@ export default function App() {
       {detailLoading || detailError || serviceDetail ? (
         <section className="mb-8" aria-labelledby="service-detail-title">
           <button
-            className="mb-4 font-bold text-sky-900 underline"
+            className="mb-4 inline-flex min-h-12 items-center font-bold text-sky-900 underline"
             type="button"
             onClick={handleCloseDetails}
           >
@@ -1874,6 +2268,8 @@ export default function App() {
 
       </section>
       )}
+      </div>
+      </div>
     </main>
   )
 }

@@ -70,6 +70,21 @@ npm run dev
 
 The frontend runs at <http://localhost:5173> and proxies `/api/v1/ai` to port 8081 and other `/api` calls to port 8080.
 
+The frontend uses separate hash URLs for each tool, so links can be bookmarked and opened
+directly without server-side route rewrites:
+
+| Tool | URL |
+|---|---|
+| Service directory | `http://localhost:5173/#/servicos` |
+| Plain-language assistant | `http://localhost:5173/#/assistente` |
+| Caregiver network and support requests | `http://localhost:5173/#/rede` |
+| Provider service management | `http://localhost:5173/#/prestador` |
+| Organisation administration | `http://localhost:5173/#/administracao` |
+| Sign in | `http://localhost:5173/#/login` |
+
+The network, provider and administration pages require the matching signed-in role. These
+links only control navigation; the backend remains authoritative for authentication and access.
+
 ## Standard service search (US05)
 
 The Care Platform API provides the caregiver's standard search and filter fallback:
