@@ -256,9 +256,9 @@ For other questions, Gemini is used only when a key is present:
 | --- | --- | --- |
 | `LLM_ENABLED` | `true` | Master switch for model calls. |
 | `LLM_API_KEY` | empty | Google AI Studio API key. Empty key disables Gemini. |
-| `LLM_MODEL` | `gemini-3.6-flash` | Model name passed to `generateContent`. |
+| `LLM_MODEL` | `gemini-3.1-flash-lite` | Model name passed to `generateContent`. |
 | `LLM_BASE_URL` | `https://generativelanguage.googleapis.com` | API origin. |
-| `LLM_TIMEOUT_MS` | `5000` | Read timeout for the provider call. |
+| `LLM_TIMEOUT_MS` | `20000` | Read timeout for the provider call. |
 
 Put the key in `LLM_API_KEY` (for example in a `.env` file used by `docker compose`) — it is sent in
 the `x-goog-api-key` header and is never logged or returned to the frontend.
@@ -323,7 +323,45 @@ The current gateway is an internal, durable idempotency ledger. It can be replac
 SMS/email/push provider without changing the outbox contract, provided that provider also deduplicates
 on the delivery key.
 
+## Failure handling demo (US38)
+
+The system degrades safely rather than failing hard — see ADR-011 in `docs/geral.md` for the
+full design. The one scenario wired into CI (`smoke-test` job) and the `verify-app` skill is the
+Support Assistant Service going down:
+
+```bash
+docker compose stop support-assistant-service
+
+# Core search still works.
+curl -fsS "http://localhost:3000/api/v1/services?type=PHARMACY&coarseLocation=Boavista"
+
+# AI navigation fails fast with an explicit 5xx instead of hanging.
+curl -i -X POST http://localhost:3000/api/v1/ai/navigate \
+  -H "Content-Type: application/json" \
+  -d '{"query":"pharmacies near Boavista"}'
+
+docker compose start support-assistant-service
+```
+
 ## Run the tests
+
+Backend:
+
+```bash
+mvn -f care-platform-api/pom.xml verify
+mvn -f support-assistant-service/pom.xml verify
+```
+
+Frontend:
+
+```bash
+cd frontend
+npm ci
+npm test
+npm run build
+```
+
+JaCoCo reports are generated at `care-platform-api/target/site/jacoco/index.html` and `support-assistant-service/target/site/jacoco/index.html`.
 
 ## GitHub environments and Pages
 
@@ -357,21 +395,3 @@ Before the first Pages deployment, enable **Settings > Pages > Build and deploym
 Actions**. GitHub Pages provides one site per repository, so pushes to `staging` and `main`
 will deploy to the same Pages URL. The GitHub environment records which branch supplied the
 deployment, but branch builds cannot have simultaneous URLs in this repository configuration.
-
-Backend:
-
-```bash
-mvn -f care-platform-api/pom.xml verify
-mvn -f support-assistant-service/pom.xml verify
-```
-
-Frontend:
-
-```bash
-cd frontend
-npm ci
-npm test
-npm run build
-```
-
-JaCoCo reports are generated at `care-platform-api/target/site/jacoco/index.html` and `support-assistant-service/target/site/jacoco/index.html`.
