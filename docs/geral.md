@@ -986,6 +986,160 @@ When the CI pipeline runs the smoke test,
 Then the public search, AI fallback, frontend proxy and backend health/metrics checks must pass.
 ```
 
+### US17: Quick-access dashboard with 1-click searches
+
+```gherkin
+Given an authenticated caregiver opens the dashboard,
+When they select a predefined search shortcut,
+Then the platform must start the corresponding service search without requiring them to repeat the search details.
+
+Given a caregiver opens the dashboard,
+When the dashboard is rendered,
+Then emergency contacts must be visible and directly usable,
+And the most important shortcuts must remain usable on mobile with clear, sufficiently large touch targets.
+
+Given a caregiver uses a 1-click shortcut to find an alternative,
+When the results are available,
+Then the caregiver must be able to reach a relevant result or a human fallback within 3 minutes.
+```
+
+### US18: Filter by accessibility needs
+
+```gherkin
+Given the caregiver is viewing a service search,
+When they select one or more accessibility filters,
+Then only services matching the selected accessibility needs must be returned.
+
+Given the caregiver removes or clears an accessibility filter,
+When the search is refreshed,
+Then services outside that filter must be included again.
+
+Given no service matches the selected accessibility filters,
+When the search finishes,
+Then the platform must show an empty-state message and offer a human fallback or a way to adjust the filters.
+```
+
+### US19: Filter by open or closed status
+
+```gherkin
+Given the caregiver is viewing a service search,
+When they filter by open status,
+Then only services explicitly marked open must be returned.
+
+Given the caregiver filters by closed status,
+When the results are returned,
+Then only services explicitly marked closed must be returned,
+And every result must still invite direct confirmation with the institution.
+
+Given no real-time status is known,
+When the service is presented,
+Then the platform must not present it as open or closed.
+```
+
+### US20: Warn when information has expired
+
+```gherkin
+Given a service update has passed its validity period,
+When the caregiver views that service,
+Then the platform must clearly warn that the information may be outdated.
+
+Given an update has not expired,
+When the service is displayed,
+Then no expiry warning must be shown.
+
+Given the service information is expired,
+When the caregiver views the result,
+Then the platform must display the source, last-update date and a prominent "Call / Contact" action,
+And must not present availability as a guarantee.
+```
+
+### US21: Accept or decline a support request
+
+```gherkin
+Given an authenticated backup family member or volunteer receives a support request assigned to them,
+When they accept the request,
+Then the caregiver must see the request status change to accepted,
+And the platform must record the accepting user's identity.
+
+Given an authenticated backup family member or volunteer receives a support request,
+When they decline the request,
+Then the caregiver must see the request status change to declined,
+And no PII beyond the minimum needed for coordination must be exposed.
+
+Given a user who is not the assigned recipient attempts to accept or decline the request,
+When the mutation is submitted,
+Then the backend must reject the operation as unauthorized.
+```
+
+### US22: See request status on the dashboard
+
+```gherkin
+Given an authenticated caregiver created one or more support requests,
+When they open the dashboard,
+Then they must see the current status of those requests.
+
+Given a support request changes from pending to accepted or declined,
+When the caregiver refreshes or revisits the dashboard,
+Then the latest status must be displayed.
+
+Given a caregiver attempts to view another caregiver's support request,
+When the request is requested by the dashboard or API,
+Then the backend must reject the access.
+```
+
+### US23: Set validity period
+
+```gherkin
+Given a verified service provider manages a service owned by their organisation,
+When they set a valid future validity period and save the update,
+Then the period must be stored and associated with that update.
+
+Given a provider submits an invalid, missing or past validity period,
+When they save the update,
+Then the platform must reject the update with a clear validation message.
+
+Given an authenticated provider attempts to set a validity period for a service owned by another organisation,
+When the mutation is submitted,
+Then the backend must reject the operation as unauthorized.
+```
+
+### US24: Correct or remove information
+
+```gherkin
+Given a verified service provider manages a service owned by their organisation,
+When they correct a published field and save the change,
+Then the public service information must be updated and the source and last-update information must remain visible.
+
+Given a verified service provider manages a service owned by their organisation,
+When they remove information they published,
+Then the removed field must no longer be displayed as valid public information,
+And the platform must not present availability as guaranteed.
+
+Given an authenticated provider attempts to correct or remove information for a service owned by another organisation,
+When the mutation is submitted,
+Then the backend must reject the operation as unauthorized.
+```
+
+### US25: Audit history of changes
+
+```gherkin
+Given a platform owner reviews a service's change history,
+When they open the audit view,
+Then the platform must show the recorded changes with actor, action and timestamp.
+
+Given a verified provider updates or removes service information,
+When the change is committed,
+Then an immutable audit record must be created in the same transaction or as a guaranteed atomic system operation.
+
+Given a regular caregiver or provider without platform-owner access requests the audit history,
+When the request is submitted,
+Then the backend must reject it as unauthorized.
+
+Given an audit record is read,
+When it is displayed,
+Then it must not expose secrets or unnecessary sensitive user information.
+```
+
 # Release Plan
 The release plan follows the story map. **Allocation of stories to the actual sprints is still to be agreed by the team** (it depends on estimates and on the assignment's sprint requirements). The team consists of 4 members (Manuel Sá - PM/DEV, Carlos Lopes - SM/DEV, Filipe Magalhães - BA/DEV, Guilherme Rodrigues - QA/DEV).
 
