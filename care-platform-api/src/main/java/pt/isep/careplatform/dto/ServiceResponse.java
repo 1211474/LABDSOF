@@ -26,10 +26,12 @@ public record ServiceResponse(
         String organisationWebsite,
         String organisationCoarseLocation,
         String officialNotice,
-        List<String> accessibilityTags
+        List<String> accessibilityTags,
+        Instant validUntil,
+        boolean expired
 ) {
 
-    public static ServiceResponse from(SupportService service) {
+    public static ServiceResponse from(SupportService service, Instant validUntil, boolean expired) {
         var organisation = service.getOrganisation();
         boolean verified = organisation.isVerified();
 
@@ -53,7 +55,9 @@ public record ServiceResponse(
                 service.getAccessibilityTags().stream()
                         .map(tag -> tag.name().toLowerCase(Locale.ROOT))
                         .sorted()
-                        .toList()
+                        .toList(),
+                validUntil,
+                expired
         );
     }
 }

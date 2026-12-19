@@ -73,7 +73,8 @@ public class VerifiedServiceGrounding {
                 service.contactPhone(),
                 true,
                 service.lastUpdated(),
-                SOURCE
+                SOURCE,
+                service.expired()
         );
     }
 

@@ -81,6 +81,37 @@ class AiNavigatorServiceTest {
     }
 
     @Test
+    void warnsAboutExpiredInformationInDeterministicAndGeneratedAnswers() {
+        CareServiceDto fresh = service("Farmácia Atual", "PHARMACY", "Boavista", "OPEN");
+        CareServiceDto expired = new CareServiceDto(fresh.id(), fresh.organisationId(), "Farmácia Antiga",
+                "PHARMACY", "Boavista", "09:00 - 18:00", "OPEN", "+351220000002", true, fresh.lastUpdated(), true);
+        when(carePlatformClient.fetchServices(eq("PHARMACY"), isNull())).thenReturn(List.of(fresh, expired));
+
+        AiNavigateResponse deterministic = aiNavigatorService.navigate("farmácias na Boavista");
+        assertThat(deterministic.services()).extracting(GroundedService::expired).containsExactly(true, false);
+        assertThat(deterministic.answer())
+                .contains("Farmácia Antiga (Boavista; estado: aberto (por confirmar)")
+                .contains("Farmácia Atual (Boavista; estado: aberto;")
+                .contains("a informação de 1 resultado passou o prazo de validade");
+
+        when(llmProvider.isEnabled()).thenReturn(true);
+        when(llmProvider.complete(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn("A Farmácia Antiga consta do diretório. Confirme por telefone.");
+        AiNavigateResponse generated = aiNavigatorService.navigate("farmácias na Boavista");
+        assertThat(generated.isFallback()).isFalse();
+        assertThat(generated.answer()).contains("a informação de 1 resultado passou o prazo de validade");
+    }
+
+    @Test
+    void doesNotWarnWhenInformationIsStillValid() {
+        when(carePlatformClient.fetchServices(eq("PHARMACY"), isNull()))
+                .thenReturn(List.of(service("Farmácia Atual", "PHARMACY", "Boavista", "OPEN")));
+
+        assertThat(aiNavigatorService.navigate("farmácias na Boavista").answer())
+                .doesNotContain("prazo de validade", "por confirmar");
+    }
+
+    @Test
     void understandsEnglishExampleQuestion() {
         CareServiceDto openPharmacy = service("Boavista Pharmacy", "PHARMACY", "Boavista", "OPEN");
 
@@ -468,7 +499,8 @@ class AiNavigatorServiceTest {
                 service.contactPhone(),
                 service.verified(),
                 service.lastUpdated(),
-                VerifiedServiceGrounding.SOURCE
+                VerifiedServiceGrounding.SOURCE,
+                service.expired()
         );
     }
 
@@ -488,7 +520,8 @@ class AiNavigatorServiceTest {
                 status,
                 "+351220000001",
                 verified,
-                Instant.parse("2026-10-12T15:30:00Z")
+                Instant.parse("2026-10-12T15:30:00Z"),
+                false
         );
     }
 }

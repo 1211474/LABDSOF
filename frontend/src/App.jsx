@@ -144,6 +144,34 @@ function formatDate(value) {
   }).format(date)
 }
 
+function statusLabel(service) {
+  const label = STATUS_LABELS[service.currentStatus] ?? STATUS_LABELS.UNKNOWN
+  return service.expired && service.currentStatus !== 'UNKNOWN' ? `${label} (por confirmar)` : label
+}
+
+function StatusBadge({ service }) {
+  // Expired information keeps its last status, but without the colour of a current one.
+  const style = service.expired ? STATUS_STYLES.UNKNOWN : STATUS_STYLES[service.currentStatus]
+  return (
+    <span className={`inline-block rounded-full border-2 px-4 py-1 text-sm font-bold ${style ?? STATUS_STYLES.UNKNOWN}`}>
+      {statusLabel(service)}
+    </span>
+  )
+}
+
+function ExpiredWarning({ service }) {
+  if (!service.expired) return null
+
+  return (
+    <div className="mt-4 rounded-xl border-2 border-amber-700 bg-amber-100 p-4 text-amber-950" data-testid="expired-warning">
+      <p className="font-bold">Atenção: esta informação pode estar desatualizada.</p>
+      <p className="mt-1">
+        Última atualização: {formatDate(service.lastUpdated)}. Ligue para confirmar antes de contar com este serviço.
+      </p>
+    </div>
+  )
+}
+
 function ServiceContact({ service }) {
   const phone = typeof service.contactPhone === 'string' ? service.contactPhone.trim() : ''
 
@@ -2114,13 +2142,14 @@ export default function App() {
                     <span className="font-bold">{service.name}</span>
                     <span className="block text-slate-700">
                       {TYPE_LABELS[service.type] ?? service.type} · {service.coarseLocation} ·{' '}
-                      {STATUS_LABELS[service.currentStatus] ?? service.currentStatus}
+                      {statusLabel(service)}
                     </span>
                     {service.lastUpdated ? (
                       <span className="block text-sm text-slate-600">
                         Atualizado em {new Date(service.lastUpdated).toLocaleDateString('pt-PT')}
                       </span>
                     ) : null}
+                    <ExpiredWarning service={service} />
                     <ServiceContact service={service} />
                   </li>
                 ))}
@@ -2356,14 +2385,10 @@ export default function App() {
                     {TYPE_LABELS[serviceDetail.type] ?? serviceDetail.type} · {serviceDetail.coarseLocation}
                   </p>
                 </div>
-                <span
-                  className={`inline-block rounded-full border-2 px-4 py-1 text-sm font-bold ${
-                    STATUS_STYLES[serviceDetail.currentStatus] ?? STATUS_STYLES.UNKNOWN
-                  }`}
-                >
-                  {STATUS_LABELS[serviceDetail.currentStatus] ?? serviceDetail.currentStatus}
-                </span>
+                <StatusBadge service={serviceDetail} />
               </div>
+
+              <ExpiredWarning service={serviceDetail} />
 
               <dl className="mt-4 grid gap-2 sm:grid-cols-2">
                 <div>
@@ -2493,14 +2518,10 @@ export default function App() {
                       {TYPE_LABELS[service.type] ?? service.type} · {service.coarseLocation}
                     </p>
                   </div>
-                  <span
-                    className={`inline-block rounded-full border-2 px-4 py-1 text-sm font-bold ${
-                      STATUS_STYLES[service.currentStatus] ?? STATUS_STYLES.UNKNOWN
-                    }`}
-                  >
-                    {STATUS_LABELS[service.currentStatus] ?? service.currentStatus}
-                  </span>
+                  <StatusBadge service={service} />
                 </div>
+
+                <ExpiredWarning service={service} />
 
                 <dl className="mt-4 grid gap-2 sm:grid-cols-2">
                   <div>

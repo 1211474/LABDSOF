@@ -125,6 +125,17 @@ temporarily closed services. Services whose status is unknown match neither valu
 "Estado desconhecido". The filter uses the last status recorded for each service, not real-time
 availability, so every result still asks the caregiver to confirm by phone.
 
+### Expired information (US20)
+
+Service information is valid for a fixed period after its last update. Service responses include
+`validUntil` and `expired`. While `expired` is `true`, the search results, the service detail and the
+assistant warn that the information may be outdated and mark its status as "por confirmar". A
+provider update starts a new period.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SERVICE_INFO_VALIDITY` | `30d` | Validity period after the last update (e.g. `12h`, `30d`). |
+
 ## Plain-language service navigation (US06)
 
 The Support Assistant Service accepts a caregiver's question in plain language and translates it
@@ -261,7 +272,7 @@ and number of grounded records:
   "sourceContext": {
     "source": "Diretório de serviços verificado da plataforma",
     "retrievedAt": "2026-11-17T10:00:00Z",
-    "allowedFields": ["id", "name", "type", "coarseLocation", "operatingHours", "currentStatus", "contactPhone", "verified", "lastUpdated", "source"],
+    "allowedFields": ["id", "name", "type", "coarseLocation", "operatingHours", "currentStatus", "contactPhone", "verified", "lastUpdated", "source", "expired"],
     "recordCount": 1
   }
 }
@@ -299,7 +310,7 @@ Put the key in `LLM_API_KEY` (for example in a `.env` file used by `docker compo
 the `x-goog-api-key` header and is never logged or returned to the frontend.
 
 The model receives only public, operational service facts: name, type, coarse location, opening
-hours, stored status and last-updated timestamp. Service IDs, telephone numbers, care-profile
+hours, stored status, whether it has expired and last-updated timestamp. Service IDs, telephone numbers, care-profile
 data and any other personal fields never leave the system boundary. The generated text is then
 validated: it must mention a grounded service, must not contain a telephone number or medical
 advice, and must not invent its own source line. If validation fails, the provider is unavailable,

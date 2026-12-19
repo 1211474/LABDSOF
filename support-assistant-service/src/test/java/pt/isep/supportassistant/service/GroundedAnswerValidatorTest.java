@@ -17,7 +17,7 @@ class GroundedAnswerValidatorTest {
     private final GroundedService service = new GroundedService(
             UUID.randomUUID(), "Farmácia da Boavista", "PHARMACY", "Boavista", "08:00 - 22:00",
             "OPEN", "+351220000001", true,
-            Instant.parse("2026-10-12T15:30:00Z"), VerifiedServiceGrounding.SOURCE);
+            Instant.parse("2026-10-12T15:30:00Z"), VerifiedServiceGrounding.SOURCE, false);
 
     @Test
     void acceptsGroundedAnswer() {

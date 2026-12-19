@@ -13,6 +13,7 @@ public record CareServiceDto(
         String currentStatus,
         String contactPhone,
         boolean verified,
-        Instant lastUpdated
+        Instant lastUpdated,
+        boolean expired
 ) {
 }

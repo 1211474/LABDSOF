@@ -29,6 +29,8 @@ security:
     password: ${PLATFORM_ADMIN_PASSWORD:}
 
 care-platform:
+  service-information:
+    validity: ${SERVICE_INFO_VALIDITY:30d}
   notifications:
     worker-enabled: ${NOTIFICATION_WORKER_ENABLED:true}
     poll-ms: ${NOTIFICATION_POLL_MS:5000}

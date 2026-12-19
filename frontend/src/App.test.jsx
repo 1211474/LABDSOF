@@ -735,6 +735,40 @@ describe('App', () => {
     expect(screen.getByLabelText('Estado')).toHaveValue('')
   })
 
+  it('warns only about expired information, in the list, detail and assistant', async () => {
+    const expired = { ...services[0], id: 'expired', name: 'Farmácia Central', expired: true }
+    const fresh = { ...services[0], expired: false }
+    global.fetch = vi.fn((url) => Promise.resolve({
+      ok: true,
+      json: async () => url === '/api/v1/ai/navigate'
+        ? { answer: 'Encontrei 2 resultados.', services: [expired, fresh], limitations: [] }
+        : url === '/api/v1/services/expired' ? expired : [expired, fresh]
+    }))
+    render(<App />)
+
+    const card = (await screen.findByRole('heading', { name: 'Farmácia Central' })).closest('article')
+    expect(within(card).getByTestId('expired-warning')).toHaveTextContent(/pode estar desatualizada.*última atualização: 12\/10\/2?0?26/i)
+    expect(within(card).getByText('Aberto (por confirmar)')).toBeInTheDocument()
+    expect(within(card).getByText('Diretório oficial da plataforma', { selector: 'dd' })).toBeInTheDocument()
+    expect(within(card).getByRole('link', { name: 'Ligar para Farmácia Central' })).toBeInTheDocument()
+    expect(within(card).getByText(/não é garantida/)).toBeInTheDocument()
+    const freshCard = screen.getByRole('heading', { name: 'Farmácia da Boavista' }).closest('article')
+    expect(within(freshCard).queryByTestId('expired-warning')).not.toBeInTheDocument()
+    expect(within(freshCard).getByText('Aberto')).toBeInTheDocument()
+
+    fireEvent.click(within(card).getByRole('button', { name: 'Ver detalhes' }))
+    await screen.findByTestId('service-detail-source')
+    expect(screen.getByTestId('expired-warning')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ligar para Farmácia Central' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /voltar aos resultados/i }))
+
+    await openAssistantPage()
+    fireEvent.change(screen.getByLabelText('Qual é a sua necessidade?'), { target: { value: 'farmácias' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Procurar ajuda' }))
+    const answer = (await screen.findByText('Encontrei 2 resultados.')).parentElement
+    expect(within(answer).getAllByTestId('expired-warning')).toHaveLength(1)
+  })
+
   it('offers contacts and filter changes when no service meets the accessibility needs', async () => {
     await openDashboard({
       profile: dashboardProfile,

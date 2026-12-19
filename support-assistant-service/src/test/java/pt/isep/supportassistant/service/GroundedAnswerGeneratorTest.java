@@ -19,14 +19,14 @@ class GroundedAnswerGeneratorTest {
         GroundedService service = new GroundedService(
                 id, "Farmácia da Boavista", "PHARMACY", "Boavista", "08:00 - 22:00",
                 "OPEN", "+351220000001", true,
-                Instant.parse("2026-10-12T15:30:00Z"), VerifiedServiceGrounding.SOURCE);
+                Instant.parse("2026-10-12T15:30:00Z"), VerifiedServiceGrounding.SOURCE, true);
 
         LlmPrompt prompt = generator.createPrompt("farmácias perto da Boavista", List.of(service));
 
         assertThat(prompt.userPrompt())
                 .contains("farmácias perto da Boavista")
                 .contains("Farmácia da Boavista", "PHARMACY", "Boavista", "08:00 - 22:00", "OPEN")
-                .contains("2026-10-12T15:30:00Z")
+                .contains("2026-10-12T15:30:00Z", "estado: OPEN (informação expirada)")
                 .doesNotContain(id.toString(), "+351220000001", "organisationId", VerifiedServiceGrounding.SOURCE);
         assertThat(prompt.systemPrompt())
                 .contains("Use only the service records")
@@ -36,7 +36,7 @@ class GroundedAnswerGeneratorTest {
     @Test
     void handlesMissingValuesWithoutLeakingNulls() {
         GroundedService service = new GroundedService(
-                UUID.randomUUID(), null, "OTHER", null, null, null, null, true, null, null);
+                UUID.randomUUID(), null, "OTHER", null, null, null, null, true, null, null, false);
 
         LlmPrompt prompt = generator.createPrompt(null, List.of(service));
 
