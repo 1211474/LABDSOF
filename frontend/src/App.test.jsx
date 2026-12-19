@@ -424,6 +424,9 @@ describe('App', () => {
         expect(options.headers).toEqual({ 'Content-Type': 'application/json', Authorization: 'Bearer caregiver-token' })
         return Promise.resolve({ ok: true, json: async () => caregiverProfile })
       }
+      if (url === '/api/v1/support-requests/request-1') {
+        return Promise.resolve({ ok: true, json: async () => ({ ...supportResponse }) })
+      }
       if (url === '/api/v1/support-requests') {
         submittedRequest = JSON.parse(options.body)
         return Promise.resolve({ ok: true, json: async () => supportResponse })
@@ -455,6 +458,10 @@ describe('App', () => {
 
     expect(await screen.findByText(/Pedido registado\. Estado: Pedido criado\./)).toBeInTheDocument()
     expect(screen.getByText('Notificação pendente')).toBeInTheDocument()
+
+    supportResponse.status = 'ACCEPTED'
+    fireEvent.click(screen.getByRole('button', { name: 'Atualizar estado' }))
+    expect(await screen.findByText(/Estado: Pedido aceite\./)).toBeInTheDocument()
     expect(submittedRequest).toEqual({
       recipientContactId: 'contact-1',
       taskCategory: 'MEAL_PREPARATION',
@@ -820,6 +827,63 @@ describe('App', () => {
 
     expect(await screen.findByText(/estado oficial guardado/)).toBeInTheDocument()
     expect(submitted.accessibilityTags).toEqual(['wheelchair_accessible', 'hearing_assistance'])
+  })
+
+  it('lets a support member accept or decline the requests assigned to them', async () => {
+    const request = (id, status) => ({
+      id, status, caregiverName: 'Ana', taskCategory: 'PHARMACY_PICKUP', coarseLocation: 'Boavista',
+      neededAt: '2026-12-30T10:00:00Z', respondedAt: null
+    })
+    let assigned = [request('request-1', 'NOTIFIED'), request('request-2', 'NOTIFIED')]
+    const answers = []
+    global.fetch = vi.fn((url, options = {}) => {
+      if (url === '/api/v1/auth/login') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ token: 'member-token', role: 'SUPPORT_MEMBER', permissions: [] })
+        })
+      }
+      if (url === '/api/v1/support-requests/assigned') {
+        return Promise.resolve({ ok: true, json: async () => assigned })
+      }
+      if (url.endsWith('/status')) {
+        answers.push([url, options.method, JSON.parse(options.body), options.headers.Authorization])
+        if (url.includes('request-2')) {
+          assigned = [request('request-1', 'ACCEPTED'), request('request-2', 'DECLINED')]
+          return Promise.resolve({ ok: false, status: 409, json: async () => ({}) })
+        }
+        return Promise.resolve({ ok: true, json: async () => request('request-1', 'ACCEPTED') })
+      }
+      return Promise.resolve({ ok: true, json: async () => services })
+    })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+
+    render(<App />)
+    await openLoginPage()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'rui@example.com' } })
+    fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+
+    const accept = (await screen.findAllByRole('button', { name: 'Aceitar' }))[0]
+    expect(window.location.hash).toBe('#/pedidos')
+    expect(screen.getAllByText('Pedido de Ana')).toHaveLength(2)
+    expect(screen.queryByRole('link', { name: 'A minha rede' })).not.toBeInTheDocument()
+
+    fireEvent.click(accept)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(answers).toHaveLength(0)
+
+    fireEvent.click(accept)
+    expect(await screen.findByText('Aceitou este pedido.')).toBeInTheDocument()
+    expect(answers[0]).toEqual([
+      '/api/v1/support-requests/request-1/status', 'PATCH', { status: 'ACCEPTED' }, 'Bearer member-token'
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recusar' }))
+    expect(await screen.findByText('Este pedido já tinha sido respondido.')).toBeInTheDocument()
+    expect(screen.getByText('Recusou este pedido.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Recusar' })).not.toBeInTheDocument()
+    confirm.mockRestore()
   })
 
   it('clears the caregiver zone from the public search on logout', async () => {

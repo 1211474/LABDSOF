@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   addCareRecipient,
   addEmergencyContact,
+  answerSupportRequest,
   assignProviderOrganisation,
   askNavigator,
   createCaregiverProfile,
@@ -9,8 +10,10 @@ import {
   fetchCaregiverProfile,
   fetchAdminOrganisations,
   fetchAdminProviders,
+  fetchAssignedSupportRequests,
   fetchCurrentUser,
   fetchServiceDetails,
+  fetchSupportRequest,
   fetchServices,
   fetchProviderServices,
   login,
@@ -63,6 +66,7 @@ const STATUS_STYLES = {
 const ROLE_LABELS = {
   CAREGIVER: 'Cuidador informal',
   PROVIDER: 'Prestador',
+  SUPPORT_MEMBER: 'Rede de apoio',
   PLATFORM_ADMIN: 'Administrador da plataforma'
 }
 
@@ -84,7 +88,11 @@ const SUPPORT_TASK_CATEGORIES = [
   ['OTHER_NON_MEDICAL', 'Outra tarefa não médica']
 ]
 
+const SUPPORT_TASK_LABELS = Object.fromEntries(SUPPORT_TASK_CATEGORIES)
+
 const SUPPORT_REQUEST_STATUS_LABELS = {
+  ACCEPTED: 'Pedido aceite',
+  DECLINED: 'Pedido recusado',
   CREATED: 'Pedido criado',
   NOTIFIED: 'Contacto notificado',
   NOTIFICATION_FAILED: 'Notificação não enviada'
@@ -101,6 +109,7 @@ const TOOL_ROUTES = {
   services: '/servicos',
   assistant: '/assistente',
   network: '/rede',
+  requests: '/pedidos',
   provider: '/prestador',
   admin: '/administracao',
   login: '/login'
@@ -111,6 +120,7 @@ const TOOL_TITLES = {
   services: 'Encontrar serviços',
   assistant: 'Assistente',
   network: 'A minha rede',
+  requests: 'Pedidos recebidos',
   provider: 'Os meus serviços',
   admin: 'Administração',
   login: 'Iniciar sessão'
@@ -319,6 +329,7 @@ function publicOrganisationFields(organisation) {
 function viewForRole(role) {
   if (role === 'CAREGIVER') return 'dashboard'
   if (role === 'PROVIDER') return 'provider'
+  if (role === 'SUPPORT_MEMBER') return 'requests'
   if (role === 'PLATFORM_ADMIN') return 'admin'
   return 'services'
 }
@@ -478,6 +489,104 @@ function CareIllustration() {
   )
 }
 
+function AssignedSupportRequests() {
+  const [requests, setRequests] = useState(null)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+  const [savingId, setSavingId] = useState(null)
+
+  async function load() {
+    setError('')
+    try {
+      setRequests(await fetchAssignedSupportRequests())
+    } catch (requestError) {
+      setError(requestError.message)
+    }
+  }
+
+  useEffect(() => {
+    void load()
+  }, [])
+
+  async function handleAnswer(request, status) {
+    const question = status === 'ACCEPTED' ? 'Aceitar este pedido?' : 'Recusar este pedido?'
+    if (!window.confirm(`${question} Depois de responder, não pode alterar a resposta.`)) return
+    setSavingId(request.id)
+    setError('')
+    setMessage('')
+    try {
+      const updated = await answerSupportRequest(request.id, status)
+      setRequests((current) => current.map((item) => item.id === updated.id ? updated : item))
+      setMessage(`Resposta enviada. ${request.caregiverName} já pode vê-la.`)
+    } catch (requestError) {
+      if (requestError.status === 409) await load()
+      setError(requestError.status === 409 ? 'Este pedido já tinha sido respondido.' : requestError.message)
+    } finally {
+      setSavingId(null)
+    }
+  }
+
+  return (
+    <section className="mb-8 rounded-2xl border-2 border-emerald-800 bg-emerald-50 p-5" aria-labelledby="assigned-title">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="assigned-title" className="text-2xl font-bold">Pedidos para si</h2>
+        <button
+          className="min-h-12 rounded-xl border-2 border-emerald-800 bg-white px-5 py-2 font-bold text-emerald-950"
+          onClick={() => void load()}
+          type="button"
+        >
+          Atualizar lista
+        </button>
+      </div>
+      {message ? <p className="mt-4 font-semibold text-emerald-950" role="status">{message}</p> : null}
+      {error ? <p className="mt-4 font-semibold text-red-950" role="alert">{error}</p> : null}
+      {requests === null ? (
+        error ? null : <p className="mt-4" role="status">A carregar pedidos...</p>
+      ) : requests.length === 0 ? (
+        <p className="mt-4">Não tem pedidos de apoio.</p>
+      ) : (
+        <ul className="mt-4 space-y-4">
+          {requests.map((request) => {
+            const answered = ['ACCEPTED', 'DECLINED'].includes(request.status)
+            return (
+              <li key={request.id} className="rounded-xl border-2 border-emerald-200 bg-white p-4">
+                <h3 className="text-xl font-bold">{SUPPORT_TASK_LABELS[request.taskCategory] ?? request.taskCategory}</h3>
+                <p className="mt-1">Pedido de {request.caregiverName}</p>
+                <p>Onde: {request.coarseLocation}</p>
+                <p>Quando: {formatDate(request.neededAt)}</p>
+                {answered ? (
+                  <p className="mt-3 font-bold">
+                    {request.status === 'ACCEPTED' ? 'Aceitou este pedido.' : 'Recusou este pedido.'}
+                  </p>
+                ) : (
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                    <button
+                      className="min-h-14 rounded-xl bg-emerald-800 px-5 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:opacity-60"
+                      disabled={savingId !== null}
+                      onClick={() => void handleAnswer(request, 'ACCEPTED')}
+                      type="button"
+                    >
+                      Aceitar
+                    </button>
+                    <button
+                      className="min-h-14 rounded-xl border-2 border-slate-700 bg-white px-5 py-3 text-lg font-bold hover:bg-slate-100 disabled:opacity-60"
+                      disabled={savingId !== null}
+                      onClick={() => void handleAnswer(request, 'DECLINED')}
+                      type="button"
+                    >
+                      Recusar
+                    </button>
+                  </div>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
+}
+
 export default function App() {
   const [authUser, setAuthUser] = useState(null)
   const [activeView, setActiveView] = useState(() => viewFromHash(window.location.hash))
@@ -502,6 +611,7 @@ export default function App() {
   const [contactName, setContactName] = useState('')
   const [contactPhone, setContactPhone] = useState('')
   const [contactRelationship, setContactRelationship] = useState('')
+  const [contactEmail, setContactEmail] = useState('')
   const [editingContactId, setEditingContactId] = useState(null)
   const [contactError, setContactError] = useState('')
   const [contactSuccess, setContactSuccess] = useState('')
@@ -771,6 +881,18 @@ export default function App() {
     }
   }
 
+  async function handleSupportRequestRefresh() {
+    setSupportRequestLoading(true)
+    setSupportRequestError('')
+    try {
+      setSupportRequestResult(await fetchSupportRequest(supportRequestResult.id))
+    } catch (requestError) {
+      setSupportRequestError(requestError.message)
+    } finally {
+      setSupportRequestLoading(false)
+    }
+  }
+
   function handleLogout() {
     window.localStorage.removeItem('carebnb.token')
     setAuthUser(null)
@@ -896,6 +1018,7 @@ export default function App() {
     setContactName(contact.displayName)
     setContactPhone(contact.phoneNumber)
     setContactRelationship(contact.relationship ?? '')
+    setContactEmail(contact.email ?? '')
     setContactError('')
     setContactSuccess('')
   }
@@ -905,6 +1028,7 @@ export default function App() {
     setContactName('')
     setContactPhone('')
     setContactRelationship('')
+    setContactEmail('')
   }
 
   async function handleContactSubmit(event) {
@@ -916,7 +1040,8 @@ export default function App() {
       const request = {
         displayName: contactName.trim(),
         phoneNumber: contactPhone.trim(),
-        relationship: contactRelationship.trim()
+        relationship: contactRelationship.trim(),
+        email: contactEmail.trim()
       }
       const contact = editingContactId
         ? await updateEmergencyContact(careProfile.id, editingContactId, request)
@@ -1266,6 +1391,7 @@ export default function App() {
               { id: 'services', label: 'Encontrar serviços', icon: 'services', visible: true },
               { id: 'assistant', label: 'Assistente', icon: 'assistant', visible: authUser?.role !== 'PROVIDER' },
               { id: 'network', label: 'A minha rede', icon: 'network', visible: authUser?.role === 'CAREGIVER' },
+              { id: 'requests', label: 'Pedidos recebidos', icon: 'network', visible: authUser?.role === 'SUPPORT_MEMBER' },
               { id: 'provider', label: 'Os meus serviços', icon: 'provider', visible: authUser?.role === 'PROVIDER' },
               { id: 'admin', label: 'Administração', icon: 'admin', visible: authUser?.role === 'PLATFORM_ADMIN' },
               { id: 'login', label: 'Iniciar sessão', icon: 'login', visible: !authUser }
@@ -1669,6 +1795,21 @@ export default function App() {
       )}
       </div>
 
+      <div id="view-requests" hidden={activeView !== 'requests'}>
+      {authUser?.role === 'SUPPORT_MEMBER' ? (
+        <>
+          <ToolHeading
+            name="network"
+            title="Pedidos recebidos"
+            description="Veja quem precisa de ajuda e responda se pode ou não ajudar."
+          />
+          <AssignedSupportRequests />
+        </>
+      ) : (
+        <AccessPrompt name="network" title="Pedidos recebidos" />
+      )}
+      </div>
+
       <div id="view-network" hidden={activeView !== 'network'}>
       {authUser?.role === 'CAREGIVER' ? (
         <>
@@ -1861,6 +2002,20 @@ export default function App() {
                     maxLength={60}
                   />
                 </label>
+                <label className="sm:col-span-2">
+                  <span className="block font-semibold">Email (opcional)</span>
+                  <input
+                    aria-describedby="contact-email-hint"
+                    className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                    value={contactEmail}
+                    onChange={(event) => setContactEmail(event.target.value)}
+                    maxLength={320}
+                    type="email"
+                  />
+                </label>
+                <p id="contact-email-hint" className="text-sm text-slate-700 sm:col-span-2">
+                  Use o email da conta desta pessoa no CareBnB para que ela possa aceitar ou recusar os seus pedidos.
+                </p>
               </div>
               <button
                 className="mt-4 min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900"
@@ -1894,6 +2049,9 @@ export default function App() {
                         <p className="text-sm text-slate-700">
                           {contact.phoneNumber}{contact.relationship ? ` · ${contact.relationship}` : ''}
                         </p>
+                        {contact.email ? (
+                          <p className="break-all text-sm text-slate-700">Responde com a conta {contact.email}</p>
+                        ) : null}
                       </div>
                       <div className="flex flex-wrap gap-2">
                         <a
@@ -2017,6 +2175,14 @@ export default function App() {
                     {NOTIFICATION_STATUS_LABELS[supportRequestResult.notification?.status]
                       ?? 'Estado da notificação desconhecido.'}
                   </p>
+                  <button
+                    className="mt-3 min-h-12 rounded-xl border-2 border-emerald-800 px-5 py-2 font-bold text-emerald-950 hover:bg-emerald-50 disabled:opacity-60"
+                    disabled={supportRequestLoading}
+                    onClick={() => void handleSupportRequestRefresh()}
+                    type="button"
+                  >
+                    Atualizar estado
+                  </button>
                 </div>
               ) : null}
             </form>

@@ -49,6 +49,14 @@ public class SupportRequest {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    /** The support member who accepted or declined the request; null while unanswered. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "responded_by_user_id")
+    private User respondedBy;
+
+    @Column(name = "responded_at")
+    private Instant respondedAt;
+
     @Version
     private long version;
 
@@ -104,11 +112,34 @@ public class SupportRequest {
         return createdAt;
     }
 
+    public User getRespondedBy() {
+        return respondedBy;
+    }
+
+    public Instant getRespondedAt() {
+        return respondedAt;
+    }
+
+    public boolean isAnswered() {
+        return status == SupportRequestStatus.ACCEPTED || status == SupportRequestStatus.DECLINED;
+    }
+
+    public void answer(SupportRequestStatus answer, User member, Instant now) {
+        this.status = answer;
+        this.respondedBy = member;
+        this.respondedAt = now;
+    }
+
+    /** A notification result that arrives after the answer must not hide that answer. */
     public void markNotified() {
-        this.status = SupportRequestStatus.NOTIFIED;
+        if (!isAnswered()) {
+            this.status = SupportRequestStatus.NOTIFIED;
+        }
     }
 
     public void markNotificationFailed() {
-        this.status = SupportRequestStatus.NOTIFICATION_FAILED;
+        if (!isAnswered()) {
+            this.status = SupportRequestStatus.NOTIFICATION_FAILED;
+        }
     }
 }

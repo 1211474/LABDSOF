@@ -1,5 +1,6 @@
 package pt.isep.careplatform.dto;
 
+import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
@@ -11,6 +12,9 @@ public record EmergencyContactRequest(
         @Size(max = 40)
         String phoneNumber,
         @Size(max = 60)
-        String relationship
+        String relationship,
+        @Email
+        @Size(max = 320)
+        String email
 ) {
 }
