@@ -6,11 +6,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import pt.isep.careplatform.dto.ServiceResponse;
+import pt.isep.careplatform.entity.AccessibilityTag;
 import pt.isep.careplatform.entity.ServiceType;
 import pt.isep.careplatform.entity.SupportService;
 import pt.isep.careplatform.repository.SupportServiceRepository;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -23,7 +25,11 @@ public class ServiceCatalogService {
         this.repository = repository;
     }
 
-    public List<ServiceResponse> search(ServiceType type, String coarseLocation) {
+    /** A service must declare every requested accessibility tag to match. */
+    public List<ServiceResponse> search(ServiceType type, String coarseLocation, Set<String> accessibilityTags) {
+        Set<AccessibilityTag> requiredTags = accessibilityTags == null
+                ? Set.of()
+                : AccessibilityTags.parse(accessibilityTags);
         boolean hasLocation = coarseLocation != null && !coarseLocation.isBlank();
 
         List<SupportService> services;
@@ -38,6 +44,7 @@ public class ServiceCatalogService {
         }
 
         return services.stream()
+                .filter(service -> service.getAccessibilityTags().containsAll(requiredTags))
                 .map(ServiceResponse::from)
                 .toList();
     }

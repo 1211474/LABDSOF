@@ -486,6 +486,7 @@ export default function App() {
 
   const [type, setType] = useState('')
   const [location, setLocation] = useState('')
+  const [accessibilityFilter, setAccessibilityFilter] = useState([])
   const [searchedFilters, setSearchedFilters] = useState({})
   const latestSearch = useRef(0)
   const focusResultsWhenReady = useRef(false)
@@ -736,6 +737,7 @@ export default function App() {
     // Shortcuts copy the caregiver's zone into the public search, so clear it too.
     setType('')
     setLocation('')
+    setAccessibilityFilter([])
     void loadServices()
   }
 
@@ -901,16 +903,17 @@ export default function App() {
 
   function handleSearch(event) {
     event.preventDefault()
-    void loadServices({ type, coarseLocation: location })
+    runSearch({ nextType: type })
   }
 
-  function handleQuickFilter(nextType, zone = location) {
+  function runSearch({ nextType, zone = location, tags = accessibilityFilter }) {
     setType(nextType)
     setLocation(zone)
+    setAccessibilityFilter(tags)
     handleCloseDetails()
     focusResultsWhenReady.current = true
     navigateToView('services')
-    void loadServices({ type: nextType, coarseLocation: zone })
+    void loadServices({ type: nextType, coarseLocation: zone, accessibilityTags: tags })
   }
 
   async function handleViewDetails(serviceId) {
@@ -939,7 +942,8 @@ export default function App() {
       const updated = await updateProviderServiceStatus(service.id, {
         status: form.get('status'),
         operatingHours: form.get('operatingHours').trim(),
-        officialNotice: form.get('officialNotice').trim()
+        officialNotice: form.get('officialNotice').trim(),
+        accessibilityTags: form.getAll('accessibilityTags')
       })
       setProviderServices((current) => current.map((item) => (
         item.id === updated.id ? updated : item
@@ -1301,7 +1305,11 @@ export default function App() {
               <button
                 key={serviceType}
                 className="min-h-16 rounded-xl bg-sky-800 px-1 py-3 text-lg font-bold text-white last:min-[360px]:max-sm:col-span-2 hover:bg-sky-900"
-                onClick={() => handleQuickFilter(serviceType, careProfile?.coarseLocation ?? '')}
+                onClick={() => runSearch({
+                  nextType: serviceType,
+                  zone: careProfile?.coarseLocation ?? '',
+                  tags: []
+                })}
                 type="button"
               >
                 {label}
@@ -1969,7 +1977,7 @@ export default function App() {
             <button
               key={serviceType}
               className="min-h-12 rounded-xl border-2 border-emerald-800 bg-white px-4 py-2 font-bold text-emerald-950 hover:bg-emerald-100"
-              onClick={() => handleQuickFilter(serviceType)}
+              onClick={() => runSearch({ nextType: serviceType })}
               type="button"
             >
               {label}
@@ -2146,6 +2154,23 @@ export default function App() {
                       className="min-h-12 rounded-lg border-2 border-slate-500 px-3"
                     />
                   </label>
+                  <fieldset>
+                    <legend>Acessibilidade do serviço</legend>
+                    <div className="mt-1 grid gap-2 sm:grid-cols-2">
+                      {ACCESSIBILITY_TAGS.map(([tag, label]) => (
+                        <label key={tag} className="flex min-h-12 items-center gap-3 rounded-lg border-2 border-slate-500 px-3 py-2">
+                          <input
+                            className="h-5 w-5 shrink-0"
+                            type="checkbox"
+                            name="accessibilityTags"
+                            value={tag}
+                            defaultChecked={service.accessibilityTags?.includes(tag)}
+                          />
+                          <span>{label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
                   <label className="grid gap-1">
                     Aviso oficial
                     <textarea
@@ -2210,11 +2235,33 @@ export default function App() {
           </label>
 
           <button
-            className="min-h-12 self-end rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900"
+            className="min-h-12 self-end rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 max-sm:order-last"
             type="submit"
           >
             Pesquisar
           </button>
+
+          <fieldset className="sm:col-span-3">
+            <legend className="font-semibold">Necessidades de acessibilidade (opcional)</legend>
+            <p className="mt-1 text-sm text-slate-700">
+              Mostra só serviços que indicam tudo o que escolher. Serviços sem essa informação não aparecem.
+            </p>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {ACCESSIBILITY_TAGS.map(([tag, label]) => (
+                <label key={tag} className="flex min-h-12 items-center gap-3 rounded-xl border-2 border-slate-500 bg-white px-4 py-2">
+                  <input
+                    className="h-5 w-5 shrink-0"
+                    type="checkbox"
+                    checked={accessibilityFilter.includes(tag)}
+                    onChange={(event) => setAccessibilityFilter((current) => event.target.checked
+                      ? [...current, tag]
+                      : current.filter((value) => value !== tag))}
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
         </form>
       </section>
 
@@ -2263,6 +2310,12 @@ export default function App() {
                   <dt className="font-semibold">Horário</dt>
                   <dd>{serviceDetail.operatingHours}</dd>
                 </div>
+                {serviceDetail.accessibilityTags?.length ? (
+                  <div>
+                    <dt className="font-semibold">Acessibilidade indicada</dt>
+                    <dd>{serviceDetail.accessibilityTags.map((tag) => ACCESSIBILITY_TAG_LABELS[tag] ?? tag).join(', ')}</dd>
+                  </div>
+                ) : null}
                 {serviceDetail.officialNotice ? (
                   <div>
                     <dt className="font-semibold">Aviso oficial</dt>
@@ -2331,16 +2384,40 @@ export default function App() {
           </p>
         ) : null}
 
+        {!loading && searchedFilters.accessibilityTags?.length ? (
+          <div className="mb-4 rounded-xl border-2 border-sky-800 bg-sky-50 p-4">
+            <p>
+              <span className="font-semibold">Filtros de acessibilidade: </span>
+              {searchedFilters.accessibilityTags.map((tag) => ACCESSIBILITY_TAG_LABELS[tag]).join(', ')}
+            </p>
+            <button
+              className="mt-2 min-h-12 rounded-xl border-2 border-sky-800 bg-white px-5 py-2 font-bold text-sky-900 hover:bg-sky-100"
+              onClick={() => runSearch({
+                nextType: searchedFilters.type ?? '',
+                zone: searchedFilters.coarseLocation ?? '',
+                tags: []
+              })}
+              type="button"
+            >
+              Limpar filtros de acessibilidade
+            </button>
+          </div>
+        ) : null}
+
         {!loading && !error && services.length === 0 ? (
           <p className="rounded-xl border-2 border-slate-300 bg-white p-5">
-            Não encontrámos serviços com estes filtros. Tente outra zona ou tipo de serviço.
+            Não encontrámos serviços com estes filtros. Tente outra zona, outro tipo de serviço ou menos filtros.
           </p>
         ) : null}
 
         {!loading && !error && services.length === 0 && searchedFilters.coarseLocation?.trim() ? (
           <button
             className="mt-4 min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900"
-            onClick={() => handleQuickFilter(searchedFilters.type ?? '', '')}
+            onClick={() => runSearch({
+              nextType: searchedFilters.type ?? '',
+              zone: '',
+              tags: searchedFilters.accessibilityTags ?? []
+            })}
             type="button"
           >
             Procurar em todas as zonas
@@ -2376,6 +2453,12 @@ export default function App() {
                     <dt className="font-semibold">Horário</dt>
                     <dd>{service.operatingHours}</dd>
                   </div>
+                  {service.accessibilityTags?.length ? (
+                    <div>
+                      <dt className="font-semibold">Acessibilidade indicada</dt>
+                      <dd>{service.accessibilityTags.map((tag) => ACCESSIBILITY_TAG_LABELS[tag] ?? tag).join(', ')}</dd>
+                    </div>
+                  ) : null}
                   {service.officialNotice ? (
                     <div>
                       <dt className="font-semibold">Aviso oficial</dt>

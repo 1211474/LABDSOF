@@ -5,6 +5,8 @@ import pt.isep.careplatform.entity.ServiceType;
 import pt.isep.careplatform.entity.SupportService;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 public record ServiceResponse(
@@ -23,7 +25,8 @@ public record ServiceResponse(
         String organisationPhone,
         String organisationWebsite,
         String organisationCoarseLocation,
-        String officialNotice
+        String officialNotice,
+        List<String> accessibilityTags
 ) {
 
     public static ServiceResponse from(SupportService service) {
@@ -46,7 +49,11 @@ public record ServiceResponse(
                 verified ? organisation.getOfficialPhone() : null,
                 verified ? organisation.getWebsite() : null,
                 verified ? organisation.getCoarseLocation() : null,
-                verified ? service.getOfficialNotice() : null
+                verified ? service.getOfficialNotice() : null,
+                service.getAccessibilityTags().stream()
+                        .map(tag -> tag.name().toLowerCase(Locale.ROOT))
+                        .sorted()
+                        .toList()
         );
     }
 }

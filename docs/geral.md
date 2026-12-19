@@ -1215,7 +1215,7 @@ All REST endpoints operate over HTTPS (`/api/v1`) using JSON payloads. JWT beare
     *   Response (`201 Created`): `{ "id": "recipient-uuid", "caregiverId": "caregiver-uuid", "coarseAccessibilityTags": [...] }`
 ### 1.3 Service Directory & Provider Status Updates
 *   `GET /api/v1/services` _(Traditional Form-Based Search / Fallback Mode)_
-    *   Query Params: `type=PHARMACY&coarseLocation=Boavista`
+    *   Query Params: `type=PHARMACY&coarseLocation=Boavista&accessibilityTags=wheelchair_accessible` (all optional; repeat `accessibilityTags` to require several)
     *   Response (`200 OK`):
     ```scheme
     [

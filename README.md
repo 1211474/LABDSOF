@@ -99,6 +99,21 @@ the selected filters and include the service `source`, verification state, locat
 and `lastUpdated` timestamp. The frontend displays these trust signals and a phone contact
 action for each result.
 
+### Filter by accessibility needs (US18)
+
+Repeat `accessibilityTags` to filter by accessibility. A service must declare **every** selected tag:
+
+```bash
+curl 'http://localhost:8080/api/v1/services?accessibilityTags=wheelchair_accessible&accessibilityTags=mobility_assistance'
+```
+
+Supported tags: `wheelchair_accessible`, `hearing_assistance`, `visual_assistance`,
+`mobility_assistance` and `cognitive_assistance`; any other value returns `400`. Services that have
+not declared accessibility information only appear when no accessibility filter is active.
+Providers of verified organisations declare the tags in their service form, through the optional
+`accessibilityTags` field of `PATCH /api/v1/services/{id}/provider-status` (omit it to keep the
+current tags, send `[]` to clear them).
+
 ## Plain-language service navigation (US06)
 
 The Support Assistant Service accepts a caregiver's question in plain language and translates it

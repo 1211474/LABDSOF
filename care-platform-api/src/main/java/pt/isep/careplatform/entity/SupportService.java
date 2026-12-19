@@ -1,6 +1,8 @@
 package pt.isep.careplatform.entity;
 
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -14,7 +16,11 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 
+import org.hibernate.annotations.BatchSize;
+
 import java.time.Instant;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 
 @Entity
@@ -54,6 +60,14 @@ public class SupportService {
 
     @Column(name = "external_id", length = 120)
     private String externalId;
+
+    /** Empty means the service has not declared any accessibility information. */
+    @ElementCollection
+    @CollectionTable(name = "support_service_accessibility_tags", joinColumns = @JoinColumn(name = "service_id"))
+    @Enumerated(EnumType.STRING)
+    @Column(name = "tag", nullable = false, length = 50)
+    @BatchSize(size = 100)
+    private Set<AccessibilityTag> accessibilityTags = new HashSet<>();
 
     @Column(name = "last_updated", nullable = false)
     private Instant lastUpdated;
@@ -146,6 +160,16 @@ public class SupportService {
 
     public String getExternalId() {
         return externalId;
+    }
+
+    public Set<AccessibilityTag> getAccessibilityTags() {
+        return Set.copyOf(accessibilityTags);
+    }
+
+    public void updateAccessibilityTags(Set<AccessibilityTag> tags) {
+        this.accessibilityTags.clear();
+        this.accessibilityTags.addAll(tags);
+        this.lastUpdated = Instant.now();
     }
 
     public void updateStatus(ServiceStatus currentStatus, String operatingHours, String officialNotice) {

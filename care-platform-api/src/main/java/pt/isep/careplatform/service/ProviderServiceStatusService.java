@@ -65,6 +65,9 @@ public class ProviderServiceStatusService {
                 ? supportService.getOfficialNotice()
                 : request.officialNotice().trim();
         supportService.updateStatus(request.status(), operatingHours, officialNotice);
+        if (request.accessibilityTags() != null) {
+            supportService.updateAccessibilityTags(AccessibilityTags.parse(request.accessibilityTags()));
+        }
         return ServiceResponse.from(supportService);
     }
 

@@ -17,6 +17,7 @@ import pt.isep.careplatform.service.ServiceCatalogService;
 import pt.isep.careplatform.service.ProviderServiceStatusService;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @RestController
@@ -37,9 +38,10 @@ public class ServiceController {
     @GetMapping
     public List<ServiceResponse> search(
             @RequestParam(required = false) ServiceType type,
-            @RequestParam(required = false) String coarseLocation
+            @RequestParam(required = false) String coarseLocation,
+            @RequestParam(required = false) Set<String> accessibilityTags
     ) {
-        return serviceCatalogService.search(type, coarseLocation);
+        return serviceCatalogService.search(type, coarseLocation, accessibilityTags);
     }
 
     @GetMapping("/{id}")

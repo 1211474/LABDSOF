@@ -677,6 +677,85 @@ describe('App', () => {
     expect(await screen.findByRole('link', { name: 'Ligar para João' })).toBeInTheDocument()
   })
 
+  it('filters by every selected accessibility need and restores results when cleared', async () => {
+    const accessible = { ...services[0], accessibilityTags: ['mobility_assistance', 'wheelchair_accessible'] }
+    const other = { ...services[0], id: 'other', name: 'Farmácia sem indicação', accessibilityTags: [] }
+    global.fetch = vi.fn((url) => Promise.resolve({
+      ok: true,
+      json: async () => url.includes('accessibilityTags') ? [accessible] : [accessible, other]
+    }))
+    render(<App />)
+    await screen.findByText('Farmácia sem indicação')
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Acesso para cadeira de rodas' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Apoio à mobilidade' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Pesquisar' }))
+
+    const clear = await screen.findByRole('button', { name: 'Limpar filtros de acessibilidade' })
+    expect(global.fetch).toHaveBeenLastCalledWith(
+      '/api/v1/services?accessibilityTags=wheelchair_accessible&accessibilityTags=mobility_assistance'
+    )
+    expect(screen.queryByText('Farmácia sem indicação')).not.toBeInTheDocument()
+    expect(screen.getByText('Apoio à mobilidade, Acesso para cadeira de rodas')).toBeInTheDocument()
+
+    fireEvent.click(clear)
+    expect(await screen.findByText('Farmácia sem indicação')).toBeInTheDocument()
+    expect(global.fetch).toHaveBeenLastCalledWith('/api/v1/services')
+    expect(screen.getByRole('checkbox', { name: 'Acesso para cadeira de rodas' })).not.toBeChecked()
+  })
+
+  it('offers contacts and filter changes when no service meets the accessibility needs', async () => {
+    await openDashboard({
+      profile: dashboardProfile,
+      searchServices: (url) => url.includes('accessibilityTags') ? [] : services
+    })
+    await screen.findByRole('link', { name: 'Ligar para João' })
+    fireEvent.click(screen.getByRole('link', { name: 'Encontrar serviços' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Apoio visual' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Pesquisar' }))
+
+    expect(await screen.findByText(/não encontrámos serviços com estes filtros/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Limpar filtros de acessibilidade' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ligar para João' })).toBeInTheDocument()
+
+    // Dashboard shortcuts must not silently keep filters that are not visible there.
+    fireEvent.click(screen.getByRole('link', { name: 'Acesso rápido' }))
+    await screen.findByRole('heading', { name: 'Do que precisa agora?' })
+    fireEvent.click(screen.getByRole('button', { name: 'Farmácias' }))
+    await screen.findByRole('heading', { name: 'Farmácia da Boavista' })
+    expect(global.fetch).toHaveBeenLastCalledWith('/api/v1/services?type=PHARMACY&coarseLocation=Boavista')
+  })
+
+  it('lets a provider declare the accessibility of their service', async () => {
+    const service = { ...services[0], accessibilityTags: ['wheelchair_accessible'] }
+    let submitted
+    global.fetch = vi.fn((url, options = {}) => {
+      if (url === '/api/v1/auth/login') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ token: 'provider-token', role: 'PROVIDER', permissions: [] })
+        })
+      }
+      if (url.endsWith('/provider-status')) {
+        submitted = JSON.parse(options.body)
+        return Promise.resolve({ ok: true, json: async () => ({ ...service, ...submitted }) })
+      }
+      return Promise.resolve({ ok: true, json: async () => [service] })
+    })
+    render(<App />)
+    await openLoginPage()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'sofia@example.com' } })
+    fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+
+    expect(await screen.findByRole('checkbox', { name: 'Acesso para cadeira de rodas' })).toBeChecked()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Apoio auditivo' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar estado oficial' }))
+
+    expect(await screen.findByText(/estado oficial guardado/)).toBeInTheDocument()
+    expect(submitted.accessibilityTags).toEqual(['wheelchair_accessible', 'hearing_assistance'])
+  })
+
   it('clears the caregiver zone from the public search on logout', async () => {
     await openDashboard({ profile: dashboardProfile })
     await screen.findByRole('link', { name: 'Ligar para João' })
