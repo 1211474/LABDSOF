@@ -1,3 +1,7 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
 # CareBnB
 
 Help informal caregivers quickly find a reliable local service alternative and coordinate backup support when their normal care arrangements are disrupted.
@@ -20,7 +24,25 @@ Notifications to a caregiver's backup contact after a support request is created
 - Retries are bounded (not indefinite) on delivery failure.
 - Delivery is idempotent — retries or redeliveries must never produce duplicate notifications.
 
-See `.claude/rules/outbox-notifications.md` for implementation rules.
+See `.claude/rules/outbox-notifications.md` for implementation rules. The current `NotificationDeliveryGateway` implementation only writes to an internal idempotency ledger; no real SMS/email/push is sent yet.
+
+## How the Code Fits Together
+
+- **Request routing:** the frontend uses a single API origin. `/api/v1/ai/*` goes to the Support Assistant Service and every other `/api/*` path to the Care Platform API. This split is defined twice, in `frontend/vite.config.js` (dev) and `frontend/nginx.conf` (Docker); change both together.
+- **Authorization (Care Platform API):** stateless JWT. `SecurityConfig` makes only login and `GET /api/v1/services/**` public (plus health/metrics). Roles (`CAREGIVER`, `PROVIDER`, `PLATFORM_ADMIN`) are checked with `@PreAuthorize` on controllers, and ownership in services through queries scoped to the authenticated email (e.g. `findByIdAndCaregiver_User_EmailIgnoreCase`). Because of the public `GET` wildcard, any non-public `GET` under `/api/v1/services/` needs its own `@PreAuthorize`, as `/provider/me` has.
+- **Assistant pipeline (`AiNavigatorService.navigate`):** safety classifier (refuses before any lookup or LLM call) → keyword query parser → `VerifiedServiceGrounding` (verified organisations only, projected to the `GroundedService` allowlist) → deterministic answer → optional Gemini rewording → `GroundedAnswerValidator`. If Gemini is disabled, fails, or fails validation, the deterministic answer is returned with `isFallback: true`. `GroundedAnswerGenerator` applies a stricter allowlist to what the LLM sees (no IDs or phone numbers).
+- **Assistant auth today:** the Support Assistant Service has no Spring Security and calls only the public service search, anonymously. No user token is forwarded.
+- **External data sync:** `ExternalServiceSyncService` upserts dados.gov.pt (CKAN) records under one dedicated, unverified organisation, never a real provider's. It does nothing until `EXTERNAL_DATA_RESOURCE_ID` is set.
+- **Frontend:** nearly all UI and state is in `frontend/src/App.jsx`, with hash-based views (`TOOL_ROUTES`) and no router library; HTTP calls are in `frontend/src/api.js`.
+- User-facing text, including backend error messages and assistant answers, is in Portuguese (pt-PT). The frontend reads a `detail` field from error bodies, but the Care Platform API's default error JSON has none, so users see the generic fallback text; branch on the HTTP status, not the message.
+
+## Gotchas
+
+- **`mvn verify` does not test migrations.** Integration tests use the `test` profile: H2 with a Hibernate-generated schema and Flyway disabled. At runtime it is PostgreSQL with Flyway and `ddl-auto: validate`, so an entity change also needs a new `V<n>__*.sql` migration, which only starting against PostgreSQL (e.g. the Compose smoke test) checks.
+- **Actuator is on separate ports:** 9090 (Care Platform API) and 9091 (Support Assistant Service), not 8080/8081. CI fails if metrics are reachable on the public ports. Compose also runs Prometheus on 9092.
+- **Logs must stay JSON** (`logback-spring.xml`); CI parses every backend log line.
+- **Compose passes only the variables listed in `docker-compose.yml`.** `JWT_SECRET` and `EXTERNAL_DATA_*` are not listed, so setting them in `.env` has no effect on the containers.
+- **Assistant timeouts:** the browser and nginx give up after 8 s, but `LLM_TIMEOUT_MS` defaults to 20000, so a slow Gemini call shows an error instead of the deterministic fallback.
 
 ## Inviolable Rules
 
@@ -46,6 +68,9 @@ See `.claude/rules/outbox-notifications.md` for implementation rules.
 - Care Platform API: `mvn -f care-platform-api/pom.xml verify`
 - Support Assistant Service: `mvn -f support-assistant-service/pom.xml verify`
 - Frontend: `cd frontend && npm ci && npm test && npm run build`
+- Single backend test: `mvn -f care-platform-api/pom.xml test -Dtest=NotificationOutboxProcessorTest` (or `-Dtest='Class#method'`; same for the other module). Use `test`, not `verify`, or the coverage gate fails.
+- Single frontend test: `cd frontend && npx vitest run src/api.test.js` (add `-t "<name>"` for one case; `npm run test:watch` to watch).
+- Toolchain: JDK 21, Maven 3.9+, Node 20 (CI version). No linter is configured.
 - Full stack locally: `docker compose up --build` (see `README.md` for ports and local-dev instructions without Docker).
 - Coverage reports: `care-platform-api/target/site/jacoco/index.html`, `support-assistant-service/target/site/jacoco/index.html`.
 - CI runs the same build+test commands for all three components plus a Docker Compose smoke test: `.github/workflows/ci.yml`.
@@ -79,7 +104,7 @@ For Claude Code sessions, the equivalent repeatable actions are available as ski
 
 ### Service-to-service authentication (Care Platform API ↔ Support Assistant Service)
 
-The assistant must only ever obtain data the authenticated end user is allowed to see; the project uses Spring Security on both sides. Options to evaluate:
+The assistant must only ever obtain data the authenticated end user is allowed to see; only the Care Platform API uses Spring Security so far. Options to evaluate:
 
 1. **Propagate the end user's JWT** from the frontend, through the Support Assistant Service, to the Care Platform API on every call.
    - *Pros:* simplest; reuses the Care Platform API's existing JWT validation and RBAC checks as-is, so the assistant can never read more than the user could.

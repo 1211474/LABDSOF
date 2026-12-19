@@ -148,7 +148,11 @@ async function profileRequest(url, options = {}) {
     }
   })
   const body = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(body.detail || 'Não foi possível guardar o perfil.')
+  if (!response.ok) {
+    const error = new Error(body.detail || 'Não foi possível guardar o perfil.')
+    error.status = response.status
+    throw error
+  }
   return body
 }
 

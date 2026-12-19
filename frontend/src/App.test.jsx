@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from './App.jsx'
 
 const services = [
@@ -22,6 +22,47 @@ async function openLoginPage() {
   fireEvent.click(screen.getByRole('link', { name: 'Iniciar sessão' }))
   await screen.findByRole('heading', { name: 'Aceder à conta' })
   expect(window.location.hash).toBe('#/login')
+}
+
+async function openNetworkPage() {
+  fireEvent.click(await screen.findByRole('link', { name: 'A minha rede' }))
+  await screen.findByRole('heading', { name: 'Perfil do cuidador' })
+}
+
+async function openDashboard({ profile, profileResponse, searchServices = () => services }) {
+  global.fetch = vi.fn((url) => {
+    if (url === '/api/v1/auth/login') {
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ token: 'caregiver-token', role: 'CAREGIVER', permissions: [] })
+      })
+    }
+    if (url === '/api/v1/caregivers/me') {
+      return Promise.resolve(profileResponse?.() ?? { ok: true, json: async () => profile })
+    }
+    const result = searchServices(url)
+    return Promise.resolve(result instanceof Promise ? result : { ok: true, json: async () => result })
+  })
+  render(<App />)
+  await openLoginPage()
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@example.com' } })
+  fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+  await screen.findByRole('heading', { name: 'Do que precisa agora?' })
+}
+
+const dashboardProfile = {
+  id: 'caregiver-1',
+  displayName: 'Ana',
+  phoneNumber: '+351910000001',
+  coarseLocation: 'Boavista',
+  recipients: [],
+  emergencyContacts: [{
+    id: 'contact-1',
+    displayName: 'João',
+    phoneNumber: '+351910000002',
+    relationship: 'Irmão'
+  }]
 }
 
 async function openAssistantPage() {
@@ -396,6 +437,7 @@ describe('App', () => {
     fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
 
+    await openNetworkPage()
     const requestForm = await screen.findByRole('form', { name: 'Pedir apoio' })
     fireEvent.change(within(requestForm).getByLabelText('O que é necessário?'), {
       target: { value: 'MEAL_PREPARATION' }
@@ -461,7 +503,9 @@ describe('App', () => {
     fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
 
-    expect(await screen.findByRole('heading', { name: 'Perfil do cuidador' })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'Acesso rápido' })).toHaveAttribute('aria-current', 'page')
+    expect(window.location.hash).toBe('#/inicio')
+    await openNetworkPage()
     expect(screen.getByRole('link', { name: 'A minha rede' })).toHaveAttribute('aria-current', 'page')
 
     fireEvent.click(screen.getByRole('link', { name: 'Assistente' }))
@@ -542,9 +586,115 @@ describe('App', () => {
     fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
     fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
 
+    await openNetworkPage()
     const requestForm = await screen.findByRole('form', { name: 'Pedir apoio' })
     expect(within(requestForm).getByText(/adicione primeiro um contacto de emergência/i)).toBeInTheDocument()
     expect(within(requestForm).getByRole('button', { name: 'Enviar pedido de apoio' })).toBeDisabled()
+  })
+
+  it('searches the saved zone in one click from the caregiver dashboard and focuses the results', async () => {
+    await openDashboard({ profile: dashboardProfile })
+    expect(await screen.findByRole('link', { name: 'Ligar para João' }))
+      .toHaveAttribute('href', 'tel:+351910000002')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Farmácias' }))
+
+    const heading = await screen.findByRole('heading', { name: 'Serviços encontrados' })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(global.fetch).toHaveBeenCalledWith('/api/v1/services?type=PHARMACY&coarseLocation=Boavista')
+    expect(window.location.hash).toBe('#/servicos')
+    expect(screen.getByRole('link', { name: 'Ligar para Farmácia da Boavista' })).toBeInTheDocument()
+  })
+
+  it('offers all zones and emergency contacts when a shortcut finds nothing', async () => {
+    await openDashboard({
+      profile: dashboardProfile,
+      searchServices: (url) => url.includes('coarseLocation') ? [] : services
+    })
+    await screen.findByRole('link', { name: 'Ligar para João' })
+    fireEvent.click(screen.getByRole('button', { name: 'Farmácias' }))
+
+    const allZones = await screen.findByRole('button', { name: 'Procurar em todas as zonas' })
+    expect(screen.getByRole('link', { name: 'Ligar para João' })).toBeInTheDocument()
+    fireEvent.click(allZones)
+
+    expect(await screen.findByRole('heading', { name: 'Farmácia da Boavista' })).toBeInTheDocument()
+    expect(global.fetch).toHaveBeenLastCalledWith('/api/v1/services?type=PHARMACY')
+  })
+
+  it('shows emergency contacts instead of old results when a shortcut search fails', async () => {
+    await openDashboard({
+      profile: dashboardProfile,
+      searchServices: (url) => url.includes('type=') ? Promise.resolve({ ok: false }) : services
+    })
+    await screen.findByRole('link', { name: 'Ligar para João' })
+    fireEvent.click(screen.getByRole('button', { name: 'Farmácias' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/não foi possível carregar os serviços/i)
+    expect(screen.getByRole('link', { name: 'Ligar para João' })).toBeInTheDocument()
+    expect(screen.queryByText('Farmácia da Boavista')).not.toBeInTheDocument()
+  })
+
+  it('ignores a slow earlier search that finishes after the shortcut search', async () => {
+    let finishInitialSearch
+    await openDashboard({
+      profile: dashboardProfile,
+      searchServices: (url) => url.includes('type=')
+        ? services
+        : new Promise((resolve) => { finishInitialSearch = resolve })
+    })
+    await screen.findByRole('link', { name: 'Ligar para João' })
+    fireEvent.click(screen.getByRole('button', { name: 'Farmácias' }))
+    await screen.findByRole('heading', { name: 'Farmácia da Boavista' })
+
+    await act(async () => {
+      finishInitialSearch({ ok: true, json: async () => [{ ...services[0], name: 'Resultado antigo' }] })
+    })
+    expect(screen.queryByText('Resultado antigo')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Farmácia da Boavista' })).toBeInTheDocument()
+  })
+
+  it('keeps shortcuts usable and guides a caregiver who has no profile yet', async () => {
+    await openDashboard({
+      profileResponse: () => ({ ok: false, status: 404, json: async () => ({ status: 404, error: 'Not Found' }) })
+    })
+    expect(await screen.findByText('Ainda não tem contactos de emergência guardados.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Gerir contactos e pedir apoio' })).toHaveAttribute('href', '#/rede')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Farmácias' }))
+    await screen.findByRole('heading', { name: 'Serviços encontrados' })
+    expect(global.fetch).toHaveBeenLastCalledWith('/api/v1/services?type=PHARMACY')
+  })
+
+  it('lets the caregiver retry when contacts fail to load', async () => {
+    let attempts = 0
+    await openDashboard({
+      profileResponse: () => ++attempts === 1
+        ? { ok: false, status: 500, json: async () => ({}) }
+        : { ok: true, json: async () => dashboardProfile }
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Tentar novamente' }))
+    expect(await screen.findByRole('link', { name: 'Ligar para João' })).toBeInTheDocument()
+  })
+
+  it('clears the caregiver zone from the public search on logout', async () => {
+    await openDashboard({ profile: dashboardProfile })
+    await screen.findByRole('link', { name: 'Ligar para João' })
+    fireEvent.click(screen.getByRole('button', { name: 'Farmácias' }))
+    await screen.findByRole('heading', { name: 'Serviços encontrados' })
+    fireEvent.click(screen.getByRole('button', { name: 'Terminar sessão' }))
+    fireEvent.click(await screen.findByRole('link', { name: 'Encontrar serviços' }))
+
+    await screen.findByRole('heading', { name: 'Pesquisar serviços de apoio' })
+    expect(screen.getByLabelText('Zona')).toHaveValue('')
+    expect(global.fetch).toHaveBeenLastCalledWith('/api/v1/services')
+  })
+
+  it('asks signed-out visitors to sign in before showing the dashboard', async () => {
+    window.history.replaceState({}, '', '/#/inicio')
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Acesso rápido' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Do que precisa agora?' })).not.toBeInTheDocument()
   })
 
   it('does not offer a call link when a service has no phone number', async () => {
