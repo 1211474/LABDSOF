@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -37,6 +38,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -78,6 +82,9 @@ class ServiceApiIntegrationTest {
 
     @Autowired
     private PasswordEncoder passwordEncoder;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     private UUID unverifiedOrganisationId;
 
@@ -234,6 +241,34 @@ class ServiceApiIntegrationTest {
         mockMvc.perform(get("/api/v1/services"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(4));
+    }
+
+    @Test
+    void flagsExpiredInformationUntilTheProviderUpdatesIt() throws Exception {
+        String id = supportServiceRepository.findAll().stream()
+                .filter(service -> service.getName().equals("Test Pharmacy"))
+                .findFirst().orElseThrow().getId().toString();
+        jdbcTemplate.update("update support_services set last_updated = ? where name = 'Test Pharmacy'",
+                Timestamp.from(Instant.now().minus(31, ChronoUnit.DAYS)));
+
+        mockMvc.perform(get("/api/v1/services"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].name").value("Test Day Centre"))
+                .andExpect(jsonPath("$[0].expired").value(false))
+                .andExpect(jsonPath("$[1].name").value("Test Pharmacy"))
+                .andExpect(jsonPath("$[1].expired").value(true))
+                .andExpect(jsonPath("$[1].source").isNotEmpty())
+                .andExpect(jsonPath("$[1].lastUpdated").isNotEmpty())
+                .andExpect(jsonPath("$[1].contactPhone").isNotEmpty());
+        mockMvc.perform(get("/api/v1/services/" + id))
+                .andExpect(jsonPath("$.validUntil").isNotEmpty())
+                .andExpect(jsonPath("$.expired").value(true));
+
+        updateTags(tokenFor("provider@example.com"), id, "")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.expired").value(false));
+        mockMvc.perform(get("/api/v1/services/" + id))
+                .andExpect(jsonPath("$.expired").value(false));
     }
 
     @Test

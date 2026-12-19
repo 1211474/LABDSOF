@@ -87,6 +87,7 @@ public class AiNavigatorService {
                 String candidate = llmProvider.complete(prompt.systemPrompt(), prompt.userPrompt());
                 if (answerValidator.isValid(candidate, results)) {
                     StringBuilder answer = new StringBuilder(candidate);
+                    appendExpiryWarning(answer, results);
                     appendSource(answer, groundingResult.sourceContext().source());
                     return new AiNavigateResponse(
                             answer.toString(), results, false, LIMITATIONS,
@@ -206,6 +207,7 @@ public class AiNavigatorService {
         }
 
         answer.append(" Confirme sempre a disponibilidade por telefone antes de se deslocar.");
+        appendExpiryWarning(answer, results);
         appendSource(answer);
 
         return answer.toString();
@@ -223,12 +225,23 @@ public class AiNavigatorService {
             answer.append(service.name())
                     .append(" (").append(service.coarseLocation())
                     .append("; estado: ").append(statusLabel(service.currentStatus()))
+                    .append(service.expired() ? " (por confirmar)" : "")
                     .append("; horário: ").append(service.operatingHours())
                     .append("; telefone: ").append(service.contactPhone())
                     .append(")");
         }
 
         answer.append('.');
+    }
+
+    private void appendExpiryWarning(StringBuilder answer, List<GroundedService> results) {
+        long expired = results.stream().filter(GroundedService::expired).count();
+        if (expired > 0) {
+            answer.append(" Atenção: a informação de ")
+                    .append(expired)
+                    .append(expired == 1 ? " resultado" : " resultados")
+                    .append(" passou o prazo de validade e pode estar desatualizada.");
+        }
     }
 
     private void appendLocation(StringBuilder answer, String location) {

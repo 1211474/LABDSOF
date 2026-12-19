@@ -97,7 +97,8 @@ class VerifiedServiceGroundingTest {
                 "OPEN",
                 "+351220000001",
                 verified,
-                Instant.parse("2026-10-12T15:30:00Z")
+                Instant.parse("2026-10-12T15:30:00Z"),
+                false
         );
     }
 }

@@ -20,9 +20,11 @@ import java.util.UUID;
 public class ServiceCatalogService {
 
     private final SupportServiceRepository repository;
+    private final ServiceResponseMapper responseMapper;
 
-    public ServiceCatalogService(SupportServiceRepository repository) {
+    public ServiceCatalogService(SupportServiceRepository repository, ServiceResponseMapper responseMapper) {
         this.repository = repository;
+        this.responseMapper = responseMapper;
     }
 
     /** A service must declare every requested accessibility tag to match. */
@@ -51,13 +53,13 @@ public class ServiceCatalogService {
         return services.stream()
                 .filter(service -> service.getAccessibilityTags().containsAll(requiredTags))
                 .filter(service -> status == null || status.matches(service.getCurrentStatus()))
-                .map(ServiceResponse::from)
+                .map(responseMapper::toResponse)
                 .toList();
     }
 
     public ServiceResponse getById(UUID id) {
         SupportService service = repository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Serviço não encontrado"));
-        return ServiceResponse.from(service);
+        return responseMapper.toResponse(service);
     }
 }

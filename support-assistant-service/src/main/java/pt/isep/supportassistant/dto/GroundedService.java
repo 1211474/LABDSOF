@@ -20,7 +20,8 @@ public record GroundedService(
         String contactPhone,
         boolean verified,
         Instant lastUpdated,
-        String source
+        String source,
+        boolean expired
 ) {
 
     public static final List<String> ALLOWED_FIELDS = List.of(
@@ -33,6 +34,7 @@ public record GroundedService(
             "contactPhone",
             "verified",
             "lastUpdated",
-            "source"
+            "source",
+            "expired"
     );
 }

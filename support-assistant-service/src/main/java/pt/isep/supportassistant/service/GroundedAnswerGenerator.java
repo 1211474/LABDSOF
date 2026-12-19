@@ -36,6 +36,7 @@ public class GroundedAnswerGenerator {
                     .append("; zona: ").append(safe(service.coarseLocation()))
                     .append("; horário: ").append(safe(service.operatingHours()))
                     .append("; estado: ").append(safe(service.currentStatus()))
+                    .append(service.expired() ? " (informação expirada)" : "")
                     .append("; atualizado: ").append(service.lastUpdated() == null
                             ? "não indicado" : service.lastUpdated().toString())
                     .append('\n');

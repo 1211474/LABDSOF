@@ -21,13 +21,16 @@ public class ProviderServiceStatusService {
 
     private final UserRepository userRepository;
     private final SupportServiceRepository supportServiceRepository;
+    private final ServiceResponseMapper responseMapper;
 
     public ProviderServiceStatusService(
             UserRepository userRepository,
-            SupportServiceRepository supportServiceRepository
+            SupportServiceRepository supportServiceRepository,
+            ServiceResponseMapper responseMapper
     ) {
         this.userRepository = userRepository;
         this.supportServiceRepository = supportServiceRepository;
+        this.responseMapper = responseMapper;
     }
 
     @Transactional(readOnly = true)
@@ -39,7 +42,7 @@ public class ProviderServiceStatusService {
 
         return supportServiceRepository.findByOrganisationIdOrderByNameAsc(provider.getOrganisation().getId())
                 .stream()
-                .map(ServiceResponse::from)
+                .map(responseMapper::toResponse)
                 .toList();
     }
 
@@ -68,7 +71,7 @@ public class ProviderServiceStatusService {
         if (request.accessibilityTags() != null) {
             supportService.updateAccessibilityTags(AccessibilityTags.parse(request.accessibilityTags()));
         }
-        return ServiceResponse.from(supportService);
+        return responseMapper.toResponse(supportService);
     }
 
     private User getProvider(String email) {
