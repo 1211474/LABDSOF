@@ -14,10 +14,12 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import pt.isep.careplatform.entity.Caregiver;
 import pt.isep.careplatform.entity.EmergencyContact;
 import pt.isep.careplatform.entity.NotificationOutbox;
 import pt.isep.careplatform.entity.OutboxStatus;
+import pt.isep.careplatform.entity.SupportRequest;
 import pt.isep.careplatform.entity.SupportRequestStatus;
 import pt.isep.careplatform.entity.User;
 import pt.isep.careplatform.entity.UserRole;
@@ -44,6 +46,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -108,7 +111,10 @@ class SupportRequestApiIntegrationTest {
         Caregiver anaCaregiver = caregiverRepository.save(
                 new Caregiver(ana, "Ana Silva", "+351910000001", "Boavista"));
         anaContactId = emergencyContactRepository.save(
-                new EmergencyContact(anaCaregiver, "João", "+351910000002", "Irmão")).getId();
+                new EmergencyContact(anaCaregiver, "João", "+351910000002", "Irmão", "Rui@Example.com")).getId();
+
+        userRepository.save(new User("rui@example.com", passwordEncoder.encode("password"), UserRole.SUPPORT_MEMBER));
+        userRepository.save(new User("marta@example.com", passwordEncoder.encode("password"), UserRole.SUPPORT_MEMBER));
 
         User bruno = userRepository.save(new User("bruno@example.com", passwordEncoder.encode("password"), UserRole.CAREGIVER));
         Caregiver brunoCaregiver = caregiverRepository.save(
@@ -250,6 +256,119 @@ class SupportRequestApiIntegrationTest {
                 .andExpect(status().isBadRequest());
 
         assertThat(supportRequestRepository.count()).isZero();
+    }
+
+    @Test
+    void assignedSupportMemberAcceptsAndTheCaregiverSeesIt() throws Exception {
+        String anaToken = tokenFor("ana@example.com");
+        String id = createSupportRequest(anaToken, anaContactId);
+        String ruiToken = tokenFor("rui@example.com");
+
+        String assigned = mockMvc.perform(get("/api/v1/support-requests/assigned")
+                        .header("Authorization", "Bearer " + ruiToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(id))
+                .andExpect(jsonPath("$[0].caregiverName").value("Ana Silva"))
+                .andReturn().getResponse().getContentAsString();
+        java.util.Set<String> fields = new java.util.HashSet<>();
+        objectMapper.readTree(assigned).get(0).fieldNames().forEachRemaining(fields::add);
+        assertThat(fields).containsExactlyInAnyOrder("id", "caregiverName", "taskCategory",
+                "coarseLocation", "neededAt", "status", "respondedAt");
+        assertThat(assigned).doesNotContain("+351", "@");
+
+        answer(ruiToken, id, "ACCEPTED").andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACCEPTED"));
+
+        mockMvc.perform(get("/api/v1/support-requests/" + id).header("Authorization", "Bearer " + anaToken))
+                .andExpect(jsonPath("$.status").value("ACCEPTED"));
+        SupportRequest saved = supportRequestRepository.findById(UUID.fromString(id)).orElseThrow();
+        assertThat(saved.getRespondedBy().getId())
+                .isEqualTo(userRepository.findByEmailIgnoreCase("rui@example.com").orElseThrow().getId());
+        assertThat(saved.getRespondedAt()).isEqualTo(clock.instant());
+    }
+
+    @Test
+    void assignedSupportMemberDeclinesAndTheAnswerIsFinal() throws Exception {
+        String anaToken = tokenFor("ana@example.com");
+        String id = createSupportRequest(anaToken, anaContactId);
+        String ruiToken = tokenFor("rui@example.com");
+
+        answer(ruiToken, id, "DECLINED").andExpect(status().isOk());
+        answer(ruiToken, id, "DECLINED").andExpect(status().isOk());
+        answer(ruiToken, id, "ACCEPTED").andExpect(status().isConflict());
+
+        mockMvc.perform(get("/api/v1/support-requests/" + id).header("Authorization", "Bearer " + anaToken))
+                .andExpect(jsonPath("$.status").value("DECLINED"));
+    }
+
+    @Test
+    void rejectsAnswersFromAnyoneButTheAssignedSupportMember() throws Exception {
+        String anaToken = tokenFor("ana@example.com");
+        String id = createSupportRequest(anaToken, anaContactId);
+        String withoutEmail = createSupportRequest(tokenFor("bruno@example.com"), brunoContactId);
+        String martaToken = tokenFor("marta@example.com");
+
+        mockMvc.perform(get("/api/v1/support-requests/assigned").header("Authorization", "Bearer " + martaToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+        answer(martaToken, id, "ACCEPTED").andExpect(status().isForbidden());
+        answer(martaToken, withoutEmail, "ACCEPTED").andExpect(status().isForbidden());
+        answer(anaToken, id, "ACCEPTED").andExpect(status().isForbidden());
+        answer("not-a-token", id, "ACCEPTED").andExpect(status().isUnauthorized());
+        answer(martaToken, UUID.randomUUID().toString(), "ACCEPTED").andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/v1/support-requests/assigned").header("Authorization", "Bearer " + anaToken))
+                .andExpect(status().isForbidden());
+
+        SupportRequest saved = supportRequestRepository.findById(UUID.fromString(id)).orElseThrow();
+        assertThat(saved.getStatus()).isEqualTo(SupportRequestStatus.CREATED);
+        assertThat(saved.getRespondedAt()).isNull();
+    }
+
+    @Test
+    void rejectsStatusesThatAreNotAnAnswer() throws Exception {
+        String id = createSupportRequest(tokenFor("ana@example.com"), anaContactId);
+        answer(tokenFor("rui@example.com"), id, "NOTIFIED").andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void notificationResultArrivingAfterTheAnswerDoesNotReplaceIt() throws Exception {
+        String anaToken = tokenFor("ana@example.com");
+        String id = createSupportRequest(anaToken, anaContactId);
+        answer(tokenFor("rui@example.com"), id, "ACCEPTED").andExpect(status().isOk());
+
+        processor.processDue();
+
+        mockMvc.perform(get("/api/v1/support-requests/" + id).header("Authorization", "Bearer " + anaToken))
+                .andExpect(jsonPath("$.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.notification.status").value("SENT"));
+    }
+
+    @Test
+    void caregiverCanSetAndClearAContactEmail() throws Exception {
+        String token = tokenFor("ana@example.com");
+        String url = "/api/v1/caregivers/" + caregiverRepository
+                .findByUser_EmailIgnoreCase("ana@example.com").orElseThrow().getId()
+                + "/emergency-contacts/" + anaContactId;
+
+        mockMvc.perform(patch(url).header("Authorization", "Bearer " + token).contentType(APPLICATION_JSON)
+                        .content("{\"displayName\":\"João\",\"phoneNumber\":\"+351910000002\",\"email\":\"marta@example.com\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("marta@example.com"));
+        mockMvc.perform(patch(url).header("Authorization", "Bearer " + token).contentType(APPLICATION_JSON)
+                        .content("{\"displayName\":\"João\",\"phoneNumber\":\"+351910000002\",\"email\":\"invalid\"}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(patch(url).header("Authorization", "Bearer " + token).contentType(APPLICATION_JSON)
+                        .content("{\"displayName\":\"João\",\"phoneNumber\":\"+351910000002\",\"email\":\"\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value(org.hamcrest.Matchers.nullValue()));
+    }
+
+    private ResultActions answer(String token, String id, String answer) throws Exception {
+        return mockMvc.perform(patch("/api/v1/support-requests/" + id + "/status")
+                .header("Authorization", "Bearer " + token)
+                .contentType(APPLICATION_JSON)
+                .content("{\"status\":\"" + answer + "\"}"));
     }
 
     private String createSupportRequest(String token, UUID contactId) throws Exception {
