@@ -114,6 +114,17 @@ Providers of verified organisations declare the tags in their service form, thro
 `accessibilityTags` field of `PATCH /api/v1/services/{id}/provider-status` (omit it to keep the
 current tags, send `[]` to clear them).
 
+### Filter by open or closed status (US19)
+
+```bash
+curl 'http://localhost:8080/api/v1/services?status=OPEN'
+```
+
+`status` accepts `OPEN` or `CLOSED`; any other value returns `400`. `CLOSED` also includes
+temporarily closed services. Services whose status is unknown match neither value and are shown as
+"Estado desconhecido". The filter uses the last status recorded for each service, not real-time
+availability, so every result still asks the caregiver to confirm by phone.
+
 ## Plain-language service navigation (US06)
 
 The Support Assistant Service accepts a caregiver's question in plain language and translates it

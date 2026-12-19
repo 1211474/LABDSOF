@@ -26,7 +26,12 @@ public class ServiceCatalogService {
     }
 
     /** A service must declare every requested accessibility tag to match. */
-    public List<ServiceResponse> search(ServiceType type, String coarseLocation, Set<String> accessibilityTags) {
+    public List<ServiceResponse> search(
+            ServiceType type,
+            String coarseLocation,
+            Set<String> accessibilityTags,
+            StatusFilter status
+    ) {
         Set<AccessibilityTag> requiredTags = accessibilityTags == null
                 ? Set.of()
                 : AccessibilityTags.parse(accessibilityTags);
@@ -45,6 +50,7 @@ public class ServiceCatalogService {
 
         return services.stream()
                 .filter(service -> service.getAccessibilityTags().containsAll(requiredTags))
+                .filter(service -> status == null || status.matches(service.getCurrentStatus()))
                 .map(ServiceResponse::from)
                 .toList();
     }

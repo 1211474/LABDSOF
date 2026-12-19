@@ -210,6 +210,39 @@ class ServiceApiIntegrationTest {
     }
 
     @Test
+    void filtersByExplicitStatusAndNeverGuessesUnknownOnes() throws Exception {
+        Organisation organisation = organisationRepository.findById(unverifiedOrganisationId).orElseThrow();
+        for (ServiceStatus serviceStatus : new ServiceStatus[]{ServiceStatus.CLOSED, ServiceStatus.UNKNOWN}) {
+            supportServiceRepository.save(new SupportService(
+                    organisation, "Test " + serviceStatus, ServiceType.PHARMACY, "Boavista",
+                    "09:00 - 17:00", serviceStatus, "+351220000003"));
+        }
+
+        mockMvc.perform(get("/api/v1/services").param("status", "OPEN"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].name").value("Test Pharmacy"));
+        mockMvc.perform(get("/api/v1/services").param("status", "CLOSED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].currentStatus").value("CLOSED"))
+                .andExpect(jsonPath("$[1].currentStatus").value("TEMPORARILY_CLOSED"));
+        mockMvc.perform(get("/api/v1/services").param("status", "CLOSED").param("type", "PHARMACY"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].name").value("Test CLOSED"));
+        mockMvc.perform(get("/api/v1/services"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(4));
+    }
+
+    @Test
+    void rejectsStatusFiltersOtherThanOpenOrClosed() throws Exception {
+        mockMvc.perform(get("/api/v1/services").param("status", "UNKNOWN"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void rejectsUnsupportedAccessibilityFilters() throws Exception {
         mockMvc.perform(get("/api/v1/services").param("accessibilityTags", "diabetes"))
                 .andExpect(status().isBadRequest());

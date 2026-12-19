@@ -704,6 +704,37 @@ describe('App', () => {
     expect(screen.getByRole('checkbox', { name: 'Acesso para cadeira de rodas' })).not.toBeChecked()
   })
 
+  it('filters by status, keeps other filters and still asks for confirmation', async () => {
+    const closed = { ...services[0], name: 'Farmácia Fechada', currentStatus: 'TEMPORARILY_CLOSED' }
+    const unknown = { ...services[0], id: 'unknown', name: 'Farmácia Lemos', currentStatus: 'UNKNOWN' }
+    global.fetch = vi.fn((url) => Promise.resolve({
+      ok: true,
+      json: async () => url.includes('status=CLOSED') ? [closed] : [closed, unknown]
+    }))
+    render(<App />)
+
+    const unknownCard = (await screen.findByRole('heading', { name: 'Farmácia Lemos' })).closest('article')
+    expect(within(unknownCard).getByText('Estado desconhecido')).toBeInTheDocument()
+    expect(within(unknownCard).queryByText(/^(aberto|fechado)$/i)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Apoio visual' }))
+    fireEvent.change(screen.getByLabelText('Estado'), { target: { value: 'CLOSED' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Pesquisar' }))
+
+    const anyStatus = await screen.findByRole('button', { name: 'Mostrar qualquer estado' })
+    expect(global.fetch).toHaveBeenLastCalledWith(
+      '/api/v1/services?accessibilityTags=visual_assistance&status=CLOSED'
+    )
+    expect(screen.queryByText('Farmácia Lemos')).not.toBeInTheDocument()
+    const closedCard = screen.getByRole('heading', { name: 'Farmácia Fechada' }).closest('article')
+    expect(within(closedCard).getByText(/confirme sempre diretamente por telefone/i)).toBeInTheDocument()
+
+    fireEvent.click(anyStatus)
+    expect(await screen.findByText('Farmácia Lemos')).toBeInTheDocument()
+    expect(global.fetch).toHaveBeenLastCalledWith('/api/v1/services?accessibilityTags=visual_assistance')
+    expect(screen.getByLabelText('Estado')).toHaveValue('')
+  })
+
   it('offers contacts and filter changes when no service meets the accessibility needs', async () => {
     await openDashboard({
       profile: dashboardProfile,
@@ -712,6 +743,7 @@ describe('App', () => {
     await screen.findByRole('link', { name: 'Ligar para João' })
     fireEvent.click(screen.getByRole('link', { name: 'Encontrar serviços' }))
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Apoio visual' }))
+    fireEvent.change(screen.getByLabelText('Estado'), { target: { value: 'OPEN' } })
     fireEvent.click(screen.getByRole('button', { name: 'Pesquisar' }))
 
     expect(await screen.findByText(/não encontrámos serviços com estes filtros/i)).toBeInTheDocument()
