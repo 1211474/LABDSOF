@@ -14,6 +14,7 @@ import pt.isep.careplatform.dto.ServiceResponse;
 import pt.isep.careplatform.dto.ServiceStatusUpdateRequest;
 import pt.isep.careplatform.entity.ServiceType;
 import pt.isep.careplatform.service.ServiceCatalogService;
+import pt.isep.careplatform.service.StatusFilter;
 import pt.isep.careplatform.service.ProviderServiceStatusService;
 
 import java.util.List;
@@ -39,9 +40,10 @@ public class ServiceController {
     public List<ServiceResponse> search(
             @RequestParam(required = false) ServiceType type,
             @RequestParam(required = false) String coarseLocation,
-            @RequestParam(required = false) Set<String> accessibilityTags
+            @RequestParam(required = false) Set<String> accessibilityTags,
+            @RequestParam(required = false) StatusFilter status
     ) {
-        return serviceCatalogService.search(type, coarseLocation, accessibilityTags);
+        return serviceCatalogService.search(type, coarseLocation, accessibilityTags, status);
     }
 
     @GetMapping("/{id}")

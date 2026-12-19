@@ -45,6 +45,14 @@ const STATUS_LABELS = {
   UNKNOWN: 'Estado desconhecido'
 }
 
+const STATUS_FILTERS = [
+  ['', 'Qualquer estado'],
+  ['OPEN', 'Aberto'],
+  ['CLOSED', 'Fechado (inclui temporariamente)']
+]
+
+const STATUS_FILTER_LABELS = Object.fromEntries(STATUS_FILTERS)
+
 const STATUS_STYLES = {
   OPEN: 'border-emerald-700 bg-emerald-100 text-emerald-950',
   CLOSED: 'border-red-700 bg-red-100 text-red-950',
@@ -177,6 +185,24 @@ function EmergencyContactCalls({ contacts }) {
         </li>
       ))}
     </ul>
+  )
+}
+
+function ActiveFilter({ label, value, clearLabel, onClear }) {
+  return (
+    <div className="mb-4 rounded-xl border-2 border-sky-800 bg-sky-50 p-4">
+      <p>
+        <span className="font-semibold">{label}: </span>
+        {value}
+      </p>
+      <button
+        className="mt-2 min-h-12 rounded-xl border-2 border-sky-800 bg-white px-5 py-2 font-bold text-sky-900 hover:bg-sky-100"
+        onClick={onClear}
+        type="button"
+      >
+        {clearLabel}
+      </button>
+    </div>
   )
 }
 
@@ -487,6 +513,7 @@ export default function App() {
   const [type, setType] = useState('')
   const [location, setLocation] = useState('')
   const [accessibilityFilter, setAccessibilityFilter] = useState([])
+  const [statusFilter, setStatusFilter] = useState('')
   const [searchedFilters, setSearchedFilters] = useState({})
   const latestSearch = useRef(0)
   const focusResultsWhenReady = useRef(false)
@@ -738,6 +765,7 @@ export default function App() {
     setType('')
     setLocation('')
     setAccessibilityFilter([])
+    setStatusFilter('')
     void loadServices()
   }
 
@@ -906,14 +934,26 @@ export default function App() {
     runSearch({ nextType: type })
   }
 
-  function runSearch({ nextType, zone = location, tags = accessibilityFilter }) {
+  function runSearch({ nextType, zone = location, tags = accessibilityFilter, status = statusFilter }) {
     setType(nextType)
     setLocation(zone)
     setAccessibilityFilter(tags)
+    setStatusFilter(status)
     handleCloseDetails()
     focusResultsWhenReady.current = true
     navigateToView('services')
-    void loadServices({ type: nextType, coarseLocation: zone, accessibilityTags: tags })
+    void loadServices({ type: nextType, coarseLocation: zone, accessibilityTags: tags, status })
+  }
+
+  // Repeats the search behind the visible results, ignoring form edits not searched yet.
+  function refineSearch(changes) {
+    runSearch({
+      nextType: searchedFilters.type ?? '',
+      zone: searchedFilters.coarseLocation ?? '',
+      tags: searchedFilters.accessibilityTags ?? [],
+      status: searchedFilters.status ?? '',
+      ...changes
+    })
   }
 
   async function handleViewDetails(serviceId) {
@@ -1308,7 +1348,8 @@ export default function App() {
                 onClick={() => runSearch({
                   nextType: serviceType,
                   zone: careProfile?.coarseLocation ?? '',
-                  tags: []
+                  tags: [],
+                  status: ''
                 })}
                 type="button"
               >
@@ -2207,7 +2248,7 @@ export default function App() {
           Pesquisar serviços de apoio
         </h2>
 
-        <form className="mt-4 grid gap-4 rounded-2xl border-2 border-slate-300 bg-white p-5 sm:grid-cols-[1fr_1fr_auto]" onSubmit={handleSearch}>
+        <form className="mt-4 grid gap-4 rounded-2xl border-2 border-slate-300 bg-white p-5 sm:grid-cols-3" onSubmit={handleSearch}>
           <label>
             <span className="block font-semibold">Tipo de serviço</span>
             <select
@@ -2234,12 +2275,24 @@ export default function App() {
             />
           </label>
 
-          <button
-            className="min-h-12 self-end rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 max-sm:order-last"
-            type="submit"
-          >
-            Pesquisar
-          </button>
+          <div>
+            <label>
+              <span className="block font-semibold">Estado</span>
+              <select
+                aria-describedby="status-filter-hint"
+                className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                value={statusFilter}
+                onChange={(event) => setStatusFilter(event.target.value)}
+              >
+                {STATUS_FILTERS.map(([value, label]) => (
+                  <option key={value || 'ANY'} value={value}>{label}</option>
+                ))}
+              </select>
+            </label>
+            <p id="status-filter-hint" className="mt-1 text-sm text-slate-700">
+              É o último estado indicado, não em tempo real. Serviços com estado desconhecido não aparecem ao filtrar.
+            </p>
+          </div>
 
           <fieldset className="sm:col-span-3">
             <legend className="font-semibold">Necessidades de acessibilidade (opcional)</legend>
@@ -2262,6 +2315,13 @@ export default function App() {
               ))}
             </div>
           </fieldset>
+
+          <button
+            className="min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 sm:col-span-3"
+            type="submit"
+          >
+            Pesquisar
+          </button>
         </form>
       </section>
 
@@ -2385,23 +2445,21 @@ export default function App() {
         ) : null}
 
         {!loading && searchedFilters.accessibilityTags?.length ? (
-          <div className="mb-4 rounded-xl border-2 border-sky-800 bg-sky-50 p-4">
-            <p>
-              <span className="font-semibold">Filtros de acessibilidade: </span>
-              {searchedFilters.accessibilityTags.map((tag) => ACCESSIBILITY_TAG_LABELS[tag]).join(', ')}
-            </p>
-            <button
-              className="mt-2 min-h-12 rounded-xl border-2 border-sky-800 bg-white px-5 py-2 font-bold text-sky-900 hover:bg-sky-100"
-              onClick={() => runSearch({
-                nextType: searchedFilters.type ?? '',
-                zone: searchedFilters.coarseLocation ?? '',
-                tags: []
-              })}
-              type="button"
-            >
-              Limpar filtros de acessibilidade
-            </button>
-          </div>
+          <ActiveFilter
+            label="Filtros de acessibilidade"
+            value={searchedFilters.accessibilityTags.map((tag) => ACCESSIBILITY_TAG_LABELS[tag]).join(', ')}
+            clearLabel="Limpar filtros de acessibilidade"
+            onClear={() => refineSearch({ tags: [] })}
+          />
+        ) : null}
+
+        {!loading && searchedFilters.status ? (
+          <ActiveFilter
+            label="Estado indicado"
+            value={STATUS_FILTER_LABELS[searchedFilters.status]}
+            clearLabel="Mostrar qualquer estado"
+            onClear={() => refineSearch({ status: '' })}
+          />
         ) : null}
 
         {!loading && !error && services.length === 0 ? (
@@ -2413,11 +2471,7 @@ export default function App() {
         {!loading && !error && services.length === 0 && searchedFilters.coarseLocation?.trim() ? (
           <button
             className="mt-4 min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900"
-            onClick={() => runSearch({
-              nextType: searchedFilters.type ?? '',
-              zone: '',
-              tags: searchedFilters.accessibilityTags ?? []
-            })}
+            onClick={() => refineSearch({ zone: '' })}
             type="button"
           >
             Procurar em todas as zonas

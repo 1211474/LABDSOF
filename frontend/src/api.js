@@ -4,11 +4,12 @@ function apiUrl(path) {
   return `${API_BASE_URL}${path}`
 }
 
-export async function fetchServices({ type, coarseLocation, accessibilityTags = [] } = {}) {
+export async function fetchServices({ type, coarseLocation, accessibilityTags = [], status } = {}) {
   const params = new URLSearchParams()
   if (type) params.set('type', type)
   if (coarseLocation) params.set('coarseLocation', coarseLocation)
   accessibilityTags.forEach((tag) => params.append('accessibilityTags', tag))
+  if (status) params.set('status', status)
 
   const query = params.toString()
   const response = await fetch(apiUrl(`/api/v1/services${query ? `?${query}` : ''}`))
