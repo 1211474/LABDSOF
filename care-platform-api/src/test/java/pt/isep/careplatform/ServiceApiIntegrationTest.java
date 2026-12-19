@@ -8,6 +8,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.ResultActions;
+import pt.isep.careplatform.entity.AccessibilityTag;
 import pt.isep.careplatform.entity.UserRole;
 import pt.isep.careplatform.entity.User;
 import pt.isep.careplatform.entity.Organisation;
@@ -34,6 +37,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 
 @SpringBootTest
@@ -167,6 +172,69 @@ class ServiceApiIntegrationTest {
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].name").value("Test Pharmacy"))
                 .andExpect(jsonPath("$[0].currentStatus").value("OPEN"));
+    }
+
+    @Test
+    void returnsOnlyServicesMatchingEverySelectedAccessibilityTag() throws Exception {
+        declareTags("Test Pharmacy", AccessibilityTag.WHEELCHAIR_ACCESSIBLE);
+        declareTags("Test Day Centre",
+                AccessibilityTag.WHEELCHAIR_ACCESSIBLE, AccessibilityTag.COGNITIVE_ASSISTANCE);
+
+        mockMvc.perform(get("/api/v1/services").param("accessibilityTags", "wheelchair_accessible"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
+        mockMvc.perform(get("/api/v1/services")
+                        .param("accessibilityTags", "wheelchair_accessible", "cognitive_assistance"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].name").value("Test Day Centre"))
+                .andExpect(jsonPath("$[0].accessibilityTags[0]").value("cognitive_assistance"))
+                .andExpect(jsonPath("$[0].accessibilityTags[1]").value("wheelchair_accessible"));
+        mockMvc.perform(get("/api/v1/services")
+                        .param("type", "PHARMACY")
+                        .param("coarseLocation", "Boavista")
+                        .param("accessibilityTags", "cognitive_assistance"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void servicesWithoutDeclaredTagsAppearOnlyWhenNoAccessibilityFilterIsApplied() throws Exception {
+        mockMvc.perform(get("/api/v1/services").param("accessibilityTags", "wheelchair_accessible"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+        mockMvc.perform(get("/api/v1/services").param("accessibilityTags", ""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].accessibilityTags").isEmpty());
+    }
+
+    @Test
+    void rejectsUnsupportedAccessibilityFilters() throws Exception {
+        mockMvc.perform(get("/api/v1/services").param("accessibilityTags", "diabetes"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void providerDeclaresAccessibilityTagsForTheirService() throws Exception {
+        String id = supportServiceRepository.findAll().stream()
+                .filter(service -> service.getName().equals("Test Pharmacy"))
+                .findFirst().orElseThrow().getId().toString();
+        String token = tokenFor("provider@example.com");
+
+        updateTags(token, id, ",\"accessibilityTags\":[\"hearing_assistance\"]")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessibilityTags[0]").value("hearing_assistance"));
+        mockMvc.perform(get("/api/v1/services").param("accessibilityTags", "hearing_assistance"))
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(id));
+
+        // Omitting the field keeps the tags, an unknown tag is rejected, an empty list clears them.
+        updateTags(token, id, "").andExpect(jsonPath("$.accessibilityTags[0]").value("hearing_assistance"));
+        updateTags(token, id, ",\"accessibilityTags\":[\"diabetes\"]").andExpect(status().isBadRequest());
+        updateTags(token, id, ",\"accessibilityTags\":[]").andExpect(jsonPath("$.accessibilityTags").isEmpty());
+        mockMvc.perform(get("/api/v1/services").param("accessibilityTags", "hearing_assistance"))
+                .andExpect(jsonPath("$.length()").value(0));
     }
 
     @Test
@@ -1146,6 +1214,21 @@ class ServiceApiIntegrationTest {
                 .getResponse()
                 .getContentAsString()
                 .replaceAll(".*\"id\":\"([^\"]+)\".*", "$1");
+    }
+
+    private void declareTags(String serviceName, AccessibilityTag... tags) {
+        SupportService service = supportServiceRepository.findAll().stream()
+                .filter(item -> item.getName().equals(serviceName))
+                .findFirst().orElseThrow();
+        ReflectionTestUtils.setField(service, "accessibilityTags", new HashSet<>(Set.of(tags)));
+        supportServiceRepository.save(service);
+    }
+
+    private ResultActions updateTags(String token, String serviceId, String extraJson) throws Exception {
+        return mockMvc.perform(patch("/api/v1/services/" + serviceId + "/provider-status")
+                .header("Authorization", "Bearer " + token)
+                .contentType(APPLICATION_JSON)
+                .content("{\"status\":\"OPEN\"" + extraJson + "}"));
     }
 
     private String caregiverToken() throws Exception {

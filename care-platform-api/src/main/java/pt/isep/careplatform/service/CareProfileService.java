@@ -10,7 +10,6 @@ import pt.isep.careplatform.dto.CaregiverProfileRequest;
 import pt.isep.careplatform.dto.CaregiverProfileResponse;
 import pt.isep.careplatform.dto.EmergencyContactRequest;
 import pt.isep.careplatform.dto.EmergencyContactResponse;
-import pt.isep.careplatform.entity.AccessibilityTag;
 import pt.isep.careplatform.entity.CareRecipient;
 import pt.isep.careplatform.entity.Caregiver;
 import pt.isep.careplatform.entity.EmergencyContact;
@@ -21,10 +20,7 @@ import pt.isep.careplatform.repository.CaregiverRepository;
 import pt.isep.careplatform.repository.EmergencyContactRepository;
 import pt.isep.careplatform.repository.UserRepository;
 
-import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
-import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -85,7 +81,7 @@ public class CareProfileService {
     public CareRecipientResponse addRecipient(String email, UUID caregiverId, CareRecipientRequest request) {
         Caregiver caregiver = ownedCaregiver(email, caregiverId);
         CareRecipient recipient = recipientRepository.save(
-                new CareRecipient(caregiver, request.displayName().trim(), parseTags(request.coarseAccessibilityTags()))
+                new CareRecipient(caregiver, request.displayName().trim(), AccessibilityTags.parse(request.coarseAccessibilityTags()))
         );
         return CareRecipientResponse.from(recipient);
     }
@@ -99,7 +95,7 @@ public class CareProfileService {
     ) {
         Caregiver caregiver = ownedCaregiver(email, caregiverId);
         CareRecipient recipient = ownedRecipient(caregiver, recipientId);
-        recipient.update(request.displayName().trim(), parseTags(request.coarseAccessibilityTags()));
+        recipient.update(request.displayName().trim(), AccessibilityTags.parse(request.coarseAccessibilityTags()));
         return CareRecipientResponse.from(recipient);
     }
 
@@ -193,29 +189,5 @@ public class CareProfileService {
                 .map(EmergencyContactResponse::from)
                 .toList();
         return CaregiverProfileResponse.from(caregiver, recipients, emergencyContacts);
-    }
-
-    private Set<AccessibilityTag> parseTags(Set<String> values) {
-        return values.stream()
-                .map(this::parseTag)
-                .collect(java.util.stream.Collectors.toUnmodifiableSet());
-    }
-
-    private AccessibilityTag parseTag(String value) {
-        if (value == null || value.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "As tags de acessibilidade são inválidas");
-        }
-        String normalizedValue = value.trim().toLowerCase(Locale.ROOT)
-                .replace('-', '_')
-                .replace(' ', '_');
-        if (normalizedValue.equals("requires_wheelchair_access")) {
-            normalizedValue = "wheelchair_accessible";
-        }
-        String normalized = normalizedValue;
-        return Arrays.stream(AccessibilityTag.values())
-                .filter(tag -> tag.name().toLowerCase(Locale.ROOT).equals(normalized))
-                .findFirst()
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST, "A tag de acessibilidade não é suportada: " + value));
     }
 }
