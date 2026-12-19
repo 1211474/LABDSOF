@@ -75,6 +75,7 @@ directly without server-side route rewrites:
 
 | Tool | URL |
 |---|---|
+| Caregiver quick-access dashboard | `http://localhost:5173/#/inicio` |
 | Service directory | `http://localhost:5173/#/servicos` |
 | Plain-language assistant | `http://localhost:5173/#/assistente` |
 | Caregiver network and support requests | `http://localhost:5173/#/rede` |
@@ -82,7 +83,7 @@ directly without server-side route rewrites:
 | Organisation administration | `http://localhost:5173/#/administracao` |
 | Sign in | `http://localhost:5173/#/login` |
 
-The network, provider and administration pages require the matching signed-in role. These
+The dashboard, network, provider and administration pages require the matching signed-in role. These
 links only control navigation; the backend remains authoritative for authentication and access.
 
 ## Standard service search (US05)
@@ -143,6 +144,14 @@ standard search; it does not display a previous answer as a new result.
 Each service result, including results from the assistant, provides a telephone link when a contact
 number is available. The link opens the device's calling application, and the notice beside it
 reminds caregivers to confirm availability directly. If no number is available, no call link is shown.
+
+## Quick-access dashboard (US17)
+
+Caregivers land on `#/inicio` after signing in. One tap on a shortcut searches for that service type
+in the zone saved in their profile (or in all zones if there is no profile) and moves focus to the
+results. Their emergency contacts are shown on the same page as call links. If a search finds
+nothing or fails, the results area shows those contacts again; an empty zone search also offers the
+same search in all zones.
 
 ## Create a support request (US12)
 

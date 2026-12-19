@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   addCareRecipient,
   addEmergencyContact,
@@ -89,6 +89,7 @@ const QUICK_SERVICE_FILTERS = [
 ]
 
 const TOOL_ROUTES = {
+  dashboard: '/inicio',
   services: '/servicos',
   assistant: '/assistente',
   network: '/rede',
@@ -98,6 +99,7 @@ const TOOL_ROUTES = {
 }
 
 const TOOL_TITLES = {
+  dashboard: 'Acesso rápido',
   services: 'Encontrar serviços',
   assistant: 'Assistente',
   network: 'A minha rede',
@@ -153,6 +155,45 @@ function ServiceContact({ service }) {
       <p className="mt-2 text-sm font-semibold text-amber-950">
         A disponibilidade em tempo real não é garantida. Confirme sempre diretamente por telefone.
       </p>
+    </div>
+  )
+}
+
+function EmergencyContactCalls({ contacts }) {
+  return (
+    <ul className="mt-3 grid gap-3 sm:grid-cols-2">
+      {contacts.map((contact) => (
+        <li key={contact.id}>
+          <a
+            className="flex min-h-16 flex-col justify-center rounded-xl bg-emerald-800 px-5 py-3 text-white hover:bg-emerald-900"
+            href={`tel:${contact.phoneNumber}`}
+            aria-label={`Ligar para ${contact.displayName}`}
+          >
+            <span className="text-lg font-bold">Ligar para {contact.displayName}</span>
+            <span>
+              {contact.phoneNumber}{contact.relationship ? ` · ${contact.relationship}` : ''}
+            </span>
+          </a>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function HumanFallback({ contacts }) {
+  return (
+    <div className="mt-4 rounded-xl border-2 border-emerald-800 bg-emerald-50 p-5 text-slate-900">
+      <h3 className="text-xl font-bold">Fale com alguém da sua rede</h3>
+      {contacts.length ? (
+        <EmergencyContactCalls contacts={contacts} />
+      ) : (
+        <a
+          className="mt-2 inline-flex min-h-12 items-center font-bold underline"
+          href={`#${TOOL_ROUTES.network}`}
+        >
+          Adicionar um contacto de emergência
+        </a>
+      )}
     </div>
   )
 }
@@ -222,7 +263,7 @@ function publicOrganisationFields(organisation) {
 }
 
 function viewForRole(role) {
-  if (role === 'CAREGIVER') return 'network'
+  if (role === 'CAREGIVER') return 'dashboard'
   if (role === 'PROVIDER') return 'provider'
   if (role === 'PLATFORM_ADMIN') return 'admin'
   return 'services'
@@ -251,6 +292,8 @@ function NavigationIcon({ name, className = 'h-5 w-5 shrink-0' }) {
           <circle cx="10.5" cy="10.5" r="6.5" />
           <path d="m16 16 4 4" />
         </>
+      ) : name === 'dashboard' ? (
+        <path d="m3 11 9-8 9 8M5 9.5V21h14V9.5M10 21v-6h4v6" />
       ) : name === 'network' ? (
         <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z" />
       ) : name === 'provider' ? (
@@ -390,6 +433,7 @@ export default function App() {
   const [authError, setAuthError] = useState('')
   const [authLoading, setAuthLoading] = useState(false)
   const [careProfile, setCareProfile] = useState(null)
+  const [careProfileStatus, setCareProfileStatus] = useState('loading')
   const [profileName, setProfileName] = useState('')
   const [profilePhone, setProfilePhone] = useState('')
   const [profileLocation, setProfileLocation] = useState('')
@@ -442,6 +486,10 @@ export default function App() {
 
   const [type, setType] = useState('')
   const [location, setLocation] = useState('')
+  const [searchedFilters, setSearchedFilters] = useState({})
+  const latestSearch = useRef(0)
+  const focusResultsWhenReady = useRef(false)
+  const resultsHeading = useRef(null)
 
   const [question, setQuestion] = useState('')
   const [assistantResult, setAssistantResult] = useState(null)
@@ -476,18 +524,30 @@ export default function App() {
   }
 
   async function loadServices(filters = {}) {
+    // A slow earlier search must not overwrite the results of a newer one.
+    const searchId = ++latestSearch.current
     setLoading(true)
     setError('')
+    setSearchedFilters(filters)
 
     try {
       const data = await fetchServices(filters)
-      setServices(data)
+      if (searchId === latestSearch.current) setServices(data)
     } catch {
-      setError('Não foi possível carregar os serviços. Tente novamente.')
+      if (searchId === latestSearch.current) {
+        setServices([])
+        setError('Não foi possível carregar os serviços. Tente novamente.')
+      }
     } finally {
-      setLoading(false)
+      if (searchId === latestSearch.current) setLoading(false)
     }
   }
+
+  useEffect(() => {
+    if (!focusResultsWhenReady.current || loading || activeView !== 'services') return
+    focusResultsWhenReady.current = false
+    resultsHeading.current?.focus()
+  }, [activeView, loading])
 
   useEffect(() => {
     void loadServices()
@@ -593,16 +653,22 @@ export default function App() {
   }, [authUser?.role])
 
   async function loadCareProfile() {
+    setCareProfileStatus('loading')
+    setProfileError('')
     try {
       const profile = await fetchCaregiverProfile()
       setCareProfile(profile)
+      setCareProfileStatus('ready')
       setProfileName(profile.displayName)
       setProfilePhone(profile.phoneNumber)
       setProfileLocation(profile.coarseLocation)
       setSupportLocation(profile.coarseLocation)
       setSupportContactId(profile.emergencyContacts?.[0]?.id ?? '')
     } catch (requestError) {
-      if (!requestError.message.includes('não encontrado')) {
+      if (requestError.status === 404) {
+        setCareProfileStatus('missing')
+      } else {
+        setCareProfileStatus('error')
         setProfileError(requestError.message)
       }
     }
@@ -667,6 +733,10 @@ export default function App() {
     setSupportContactId('')
     setSupportRequestError('')
     setSupportRequestResult(null)
+    // Shortcuts copy the caregiver's zone into the public search, so clear it too.
+    setType('')
+    setLocation('')
+    void loadServices()
   }
 
   function toggleRecipientTag(tag) {
@@ -834,10 +904,13 @@ export default function App() {
     void loadServices({ type, coarseLocation: location })
   }
 
-  function handleQuickFilter(nextType) {
+  function handleQuickFilter(nextType, zone = location) {
     setType(nextType)
+    setLocation(zone)
+    handleCloseDetails()
+    focusResultsWhenReady.current = true
     navigateToView('services')
-    void loadServices({ type: nextType, coarseLocation: location })
+    void loadServices({ type: nextType, coarseLocation: zone })
   }
 
   async function handleViewDetails(serviceId) {
@@ -1071,9 +1144,11 @@ export default function App() {
               {largeText ? 'Reduzir texto' : 'Aumentar texto'}
             </button>
             {authUser ? (
-              <div className="rounded-xl border-2 border-emerald-700 bg-emerald-50 px-4 py-2">
-                <p className="font-semibold">{authUser.email}</p>
-                <p className="text-sm">{ROLE_LABELS[authUser.role] ?? 'Utilizador'}</p>
+              <div className="flex flex-wrap items-center gap-x-3 rounded-xl border-2 border-emerald-700 bg-emerald-50 px-3 py-1">
+                <div className="min-w-0">
+                  <p className="break-all font-semibold">{authUser.email}</p>
+                  <p className="text-sm">{ROLE_LABELS[authUser.role] ?? 'Utilizador'}</p>
+                </div>
                 <button
                   className="inline-flex min-h-12 items-center font-bold underline"
                   type="button"
@@ -1108,8 +1183,14 @@ export default function App() {
         ) : null}
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-          <nav aria-label="Áreas da plataforma" className="flex flex-wrap gap-2">
+          <nav
+            aria-label="Áreas da plataforma"
+            className={`flex flex-wrap gap-2 ${
+              authUser?.role === 'CAREGIVER' ? 'min-[360px]:max-sm:grid min-[360px]:max-sm:w-full min-[360px]:max-sm:grid-cols-2' : ''
+            }`}
+          >
             {[
+              { id: 'dashboard', label: 'Acesso rápido', icon: 'dashboard', visible: authUser?.role === 'CAREGIVER' },
               { id: 'services', label: 'Encontrar serviços', icon: 'services', visible: true },
               { id: 'assistant', label: 'Assistente', icon: 'assistant', visible: authUser?.role !== 'PROVIDER' },
               { id: 'network', label: 'A minha rede', icon: 'network', visible: authUser?.role === 'CAREGIVER' },
@@ -1120,7 +1201,7 @@ export default function App() {
               <a
                 key={item.id}
                 aria-current={activeView === item.id ? 'page' : undefined}
-                className={`inline-flex min-h-12 items-center gap-2 rounded-xl border-2 px-4 py-2 font-bold ${
+                className={`inline-flex min-h-12 items-center gap-2 rounded-xl border-2 px-3 py-2 font-bold sm:px-4 ${
                   activeView === item.id
                     ? 'border-emerald-950 bg-emerald-950 text-white'
                     : 'border-slate-300 bg-white text-slate-900 hover:bg-emerald-50'
@@ -1132,9 +1213,11 @@ export default function App() {
               </a>
             ))}
           </nav>
-          <p className="text-sm font-semibold text-slate-700">
-            Informação de disponibilidade deve ser confirmada diretamente.
-          </p>
+          {activeView !== 'dashboard' ? (
+            <p className="text-sm font-semibold text-slate-700">
+              Informação de disponibilidade deve ser confirmada diretamente.
+            </p>
+          ) : null}
         </div>
       </header>
 
@@ -1201,6 +1284,62 @@ export default function App() {
             </div>
           </section>
         )}
+      </div>
+
+      <div id="view-dashboard" hidden={activeView !== 'dashboard'}>
+      {authUser?.role === 'CAREGIVER' ? (
+        <>
+        <section className="mb-6 rounded-2xl border-2 border-sky-800 bg-sky-50 p-5" aria-labelledby="dashboard-search-title">
+          <h2 id="dashboard-search-title" className="text-2xl font-bold">Do que precisa agora?</h2>
+          <p className="mt-1 text-slate-800">
+            {careProfile?.coarseLocation
+              ? `Um toque pesquisa na sua zona: ${careProfile.coarseLocation}.`
+              : 'Um toque pesquisa em todas as zonas.'}
+          </p>
+          <div className="mt-4 grid gap-3 min-[360px]:grid-cols-2 sm:grid-cols-3">
+            {QUICK_SERVICE_FILTERS.map(([serviceType, label]) => (
+              <button
+                key={serviceType}
+                className="min-h-16 rounded-xl bg-sky-800 px-1 py-3 text-lg font-bold text-white last:min-[360px]:max-sm:col-span-2 hover:bg-sky-900"
+                onClick={() => handleQuickFilter(serviceType, careProfile?.coarseLocation ?? '')}
+                type="button"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </section>
+        <section className="mb-8 rounded-2xl border-2 border-emerald-800 bg-emerald-50 p-5" aria-labelledby="dashboard-contacts-title">
+          <h2 id="dashboard-contacts-title" className="text-2xl font-bold">Os meus contactos de emergência</h2>
+          {careProfile?.emergencyContacts?.length ? (
+            <EmergencyContactCalls contacts={careProfile.emergencyContacts} />
+          ) : !careProfile && careProfileStatus === 'loading' ? (
+            <p className="mt-3" role="status">A carregar os seus contactos...</p>
+          ) : !careProfile && careProfileStatus === 'error' ? (
+            <div className="mt-3" role="alert">
+              <p className="font-semibold text-red-950">Não foi possível carregar os seus contactos.</p>
+              <button
+                className="mt-2 min-h-12 rounded-xl border-2 border-slate-700 bg-white px-5 py-3 font-bold"
+                onClick={() => void loadCareProfile()}
+                type="button"
+              >
+                Tentar novamente
+              </button>
+            </div>
+          ) : (
+            <p className="mt-3">Ainda não tem contactos de emergência guardados.</p>
+          )}
+          <a
+            className="mt-3 inline-flex min-h-12 items-center font-bold underline"
+            href={`#${TOOL_ROUTES.network}`}
+          >
+            Gerir contactos e pedir apoio
+          </a>
+        </section>
+        </>
+      ) : (
+        <AccessPrompt name="network" title="Acesso rápido" />
+      )}
       </div>
 
       <section
@@ -2172,7 +2311,7 @@ export default function App() {
 
       <section aria-labelledby="results-title" aria-live="polite">
         <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
-          <h2 id="results-title" className="text-2xl font-bold">
+          <h2 id="results-title" ref={resultsHeading} tabIndex="-1" className="text-2xl font-bold">
             Serviços encontrados
           </h2>
           {!loading && !error ? (
@@ -2196,6 +2335,20 @@ export default function App() {
           <p className="rounded-xl border-2 border-slate-300 bg-white p-5">
             Não encontrámos serviços com estes filtros. Tente outra zona ou tipo de serviço.
           </p>
+        ) : null}
+
+        {!loading && !error && services.length === 0 && searchedFilters.coarseLocation?.trim() ? (
+          <button
+            className="mt-4 min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900"
+            onClick={() => handleQuickFilter(searchedFilters.type ?? '', '')}
+            type="button"
+          >
+            Procurar em todas as zonas
+          </button>
+        ) : null}
+
+        {!loading && authUser?.role === 'CAREGIVER' && (error || services.length === 0) ? (
+          <HumanFallback contacts={careProfile?.emergencyContacts ?? []} />
         ) : null}
 
         <ul className="space-y-4">
