@@ -242,6 +242,19 @@ export async function createSupportRequest(request) {
   return body
 }
 
+export async function fetchSupportRequests() {
+  const response = await fetch(apiUrl('/api/v1/support-requests'), {
+    headers: authenticatedHeaders()
+  })
+  const body = await response.json().catch(() => ([]))
+  if (!response.ok) {
+    const error = new Error(body.detail || 'Não foi possível carregar os pedidos de apoio.')
+    error.status = response.status
+    throw error
+  }
+  return body
+}
+
 export async function askNavigator(query) {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 8000)
