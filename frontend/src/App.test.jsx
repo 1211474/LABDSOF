@@ -29,7 +29,7 @@ async function openNetworkPage() {
   await screen.findByRole('heading', { name: 'Perfil do cuidador' })
 }
 
-async function openDashboard({ profile, profileResponse, searchServices = () => services }) {
+async function openDashboard({ profile, profileResponse, searchServices = () => services, supportRequestsResponse = { ok: true, json: async () => [] } }) {
   global.fetch = vi.fn((url) => {
     if (url === '/api/v1/auth/login') {
       return Promise.resolve({
@@ -39,6 +39,11 @@ async function openDashboard({ profile, profileResponse, searchServices = () => 
     }
     if (url === '/api/v1/caregivers/me') {
       return Promise.resolve(profileResponse?.() ?? { ok: true, json: async () => profile })
+    }
+    if (url === '/api/v1/support-requests') {
+      return Promise.resolve(supportRequestsResponse instanceof Function
+        ? supportRequestsResponse()
+        : supportRequestsResponse)
     }
     const result = searchServices(url)
     return Promise.resolve(result instanceof Promise ? result : { ok: true, json: async () => result })
@@ -604,6 +609,52 @@ describe('App', () => {
     expect(global.fetch).toHaveBeenCalledWith('/api/v1/services?type=PHARMACY&coarseLocation=Boavista')
     expect(window.location.hash).toBe('#/servicos')
     expect(screen.getByRole('link', { name: 'Ligar para Farmácia da Boavista' })).toBeInTheDocument()
+  })
+
+  it('shows the latest status of the caregiver support requests on the dashboard', async () => {
+    await openDashboard({
+      profile: dashboardProfile,
+      supportRequestsResponse: { ok: true, json: async () => [
+        {
+          id: 'request-1',
+          taskCategory: 'PHARMACY_PICKUP',
+          coarseLocation: 'Boavista',
+          neededAt: '2026-12-22T10:00:00Z',
+          status: 'ACCEPTED',
+          notification: { status: 'SENT', attempts: 1 }
+        }
+      ] }
+    })
+
+    const section = screen.getByRole('region', { name: 'Os meus pedidos de apoio' })
+    expect(within(section).getByText('Recolha na farmácia')).toBeInTheDocument()
+    expect(within(section).getByText('Aceite')).toBeInTheDocument()
+    expect(within(section).getByText('Notificação enviada')).toBeInTheDocument()
+  })
+
+  it('refreshes support request statuses when the caregiver revisits the dashboard', async () => {
+    let currentStatus = 'CREATED'
+    await openDashboard({
+      profile: dashboardProfile,
+      supportRequestsResponse: () => ({
+        ok: true,
+        json: async () => [{
+          id: 'request-1',
+          taskCategory: 'TRANSPORT',
+          coarseLocation: 'Boavista',
+          status: currentStatus,
+          notification: { status: 'SENT', attempts: 1 }
+        }]
+      })
+    })
+
+    expect(await screen.findByText('Pedido criado')).toBeInTheDocument()
+    currentStatus = 'DECLINED'
+    fireEvent.click(screen.getByRole('link', { name: 'Encontrar serviços' }))
+    fireEvent.click(await screen.findByRole('link', { name: 'Acesso rápido' }))
+
+    expect(await screen.findByText('Recusado')).toBeInTheDocument()
+    expect(screen.queryByText('Pedido criado')).not.toBeInTheDocument()
   })
 
   it('offers all zones and emergency contacts when a shortcut finds nothing', async () => {

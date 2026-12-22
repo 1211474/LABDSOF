@@ -14,6 +14,7 @@ import pt.isep.careplatform.dto.SupportRequestRequest;
 import pt.isep.careplatform.dto.SupportRequestResponse;
 import pt.isep.careplatform.service.SupportRequestService;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -33,6 +34,11 @@ public class SupportRequestController {
             @Valid @RequestBody SupportRequestRequest request
     ) {
         return supportRequestService.create(authentication.getName(), request);
+    }
+
+    @GetMapping
+    public List<SupportRequestResponse> list(Authentication authentication) {
+        return supportRequestService.listForCaregiver(authentication.getName());
     }
 
     @GetMapping("/{id}")

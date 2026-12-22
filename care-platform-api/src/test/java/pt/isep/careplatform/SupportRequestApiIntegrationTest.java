@@ -18,6 +18,7 @@ import pt.isep.careplatform.entity.Caregiver;
 import pt.isep.careplatform.entity.EmergencyContact;
 import pt.isep.careplatform.entity.NotificationOutbox;
 import pt.isep.careplatform.entity.OutboxStatus;
+import pt.isep.careplatform.entity.SupportRequest;
 import pt.isep.careplatform.entity.SupportRequestStatus;
 import pt.isep.careplatform.entity.User;
 import pt.isep.careplatform.entity.UserRole;
@@ -179,6 +180,71 @@ class SupportRequestApiIntegrationTest {
                 .isEqualTo(SupportRequestStatus.NOTIFICATION_FAILED);
         verify(gateway, times(3)).deliver(any(), any(), any());
         assertThat(deliveryRepository.count()).isZero();
+    }
+
+    @Test
+    void listsOnlyTheAuthenticatedCaregiversRequestsWithTheirCurrentStatus() throws Exception {
+        String anaToken = tokenFor("ana@example.com");
+        String brunoToken = tokenFor("bruno@example.com");
+        String anaRequestId = createSupportRequest(anaToken, anaContactId);
+        String brunoRequestId = createSupportRequest(brunoToken, brunoContactId);
+
+        NotificationOutbox anaOutbox = outboxRepository.findBySupportRequest_Id(UUID.fromString(anaRequestId)).orElseThrow();
+        processor.processDue();
+
+        String body = mockMvc.perform(get("/api/v1/support-requests")
+                        .header("Authorization", "Bearer " + anaToken))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(body);
+        assertThat(root.size()).isEqualTo(1);
+        assertThat(root.get(0).get("id").asText()).isEqualTo(anaRequestId);
+        assertThat(root.get(0).get("status").asText()).isEqualTo("NOTIFIED");
+        assertThat(root.get(0).get("notification").get("status").asText()).isEqualTo("SENT");
+        assertThat(root.get(0).get("notification").get("deliveredAt").isNull()).isFalse();
+        verify(gateway).deliver(anaOutbox.getDeliveryKey(), anaOutbox.getDestination(), anaOutbox.getMessage());
+
+        mockMvc.perform(get("/api/v1/support-requests")
+                        .header("Authorization", "Bearer " + brunoToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(brunoRequestId));
+    }
+
+    @Test
+    void listsLatestAcceptedOrDeclinedStatusAfterTheRequestChanges() throws Exception {
+        String token = tokenFor("ana@example.com");
+        String id = createSupportRequest(token, anaContactId);
+        SupportRequest request =
+                supportRequestRepository.findById(UUID.fromString(id)).orElseThrow();
+
+        request.markAccepted();
+        supportRequestRepository.save(request);
+
+        mockMvc.perform(get("/api/v1/support-requests")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("ACCEPTED"));
+
+        request = supportRequestRepository.findById(UUID.fromString(id)).orElseThrow();
+        request.markDeclined();
+        supportRequestRepository.save(request);
+
+        mockMvc.perform(get("/api/v1/support-requests")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("DECLINED"));
+    }
+
+    @Test
+    void listingRequestsRequiresAuthentication() throws Exception {
+        createSupportRequest(tokenFor("ana@example.com"), anaContactId);
+
+        mockMvc.perform(get("/api/v1/support-requests"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
