@@ -367,6 +367,101 @@ describe('App', () => {
     expect(screen.queryByTestId('organisation-public-details')).not.toBeInTheDocument()
   })
 
+  describe('service audit history', () => {
+    const otherService = { ...services[0], id: 'service-2', name: 'Centro de Dia' }
+    const entry = {
+      id: 'entry-1',
+      actorId: '00000000-0000-0000-0000-000012345678',
+      actorRole: 'PROVIDER',
+      actorOrganisation: 'Farmácia da Boavista',
+      action: 'UPDATE',
+      field: 'STATUS',
+      oldValue: 'OPEN',
+      newValue: 'CLOSED',
+      createdAt: '2026-12-20T10:30:00Z'
+    }
+    const ok = (body) => ({ ok: true, json: async () => body })
+
+    async function openAuditAs(audit) {
+      global.fetch = vi.fn((url) => {
+        if (url === '/api/v1/auth/login') {
+          return Promise.resolve(ok({ token: 'admin-token', role: 'PLATFORM_ADMIN', permissions: [] }))
+        }
+        if (url.endsWith('/audit')) return Promise.resolve(audit(url))
+        if (url.startsWith('/api/v1/admin/')) return Promise.resolve(ok([]))
+        return Promise.resolve(ok([services[0], otherService]))
+      })
+      render(<App />)
+      await openLoginPage()
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'admin@example.com' } })
+      fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+      const section = within(await screen.findByRole('region', { name: 'Histórico de alterações' }))
+      await section.findByRole('option', { name: /Centro de Dia/ })
+      return section
+    }
+
+    function select(section, id) {
+      fireEvent.change(section.getByLabelText('Serviço a consultar'), { target: { value: id } })
+    }
+
+    it('shows actor, action and timestamp of each change', async () => {
+      const section = await openAuditAs(() => ok([
+        entry,
+        { ...entry, id: 'entry-2', action: 'REMOVE', field: 'OFFICIAL_NOTICE', oldValue: null, newValue: null },
+        { ...entry, id: 'entry-3', field: 'ACCESSIBILITY_TAGS', oldValue: null, newValue: 'wheelchair_accessible' },
+        { ...entry, id: 'entry-4', action: 'CONFIRM', field: null, oldValue: null, newValue: null }
+      ]))
+      select(section, services[0].id)
+
+      const items = await section.findAllByRole('listitem')
+      expect(items).toHaveLength(4)
+      expect(items[0]).toHaveTextContent('Atualizou: Estado')
+      expect(items[0]).toHaveTextContent(/Antes: Aberto → Depois: Fechado/)
+      expect(items[0]).toHaveTextContent('Prestador · Farmácia da Boavista · ref. 12345678')
+      expect(items[0].querySelector('time')).toHaveAttribute('datetime', entry.createdAt)
+      expect(items[0].querySelector('time')).toHaveTextContent('20/12/26')
+      expect(items[1]).toHaveTextContent('Removeu: Aviso oficial')
+      expect(items[1]).not.toHaveTextContent('Antes:')
+      expect(items[2]).toHaveTextContent('Antes: Sem informação')
+      expect(items[2]).not.toHaveTextContent('wheelchair_accessible')
+      expect(items[3]).toHaveTextContent('Confirmou a informação sem alterações')
+    })
+
+    it('says when a service has no recorded changes', async () => {
+      const section = await openAuditAs(() => ok([]))
+      select(section, services[0].id)
+
+      expect(await section.findByText('Ainda não há alterações registadas para este serviço.')).toBeInTheDocument()
+    })
+
+    it('reports a failure and recovers when refreshed', async () => {
+      let fails = true
+      const section = await openAuditAs(() => (fails ? { ok: false, status: 500, json: async () => ({}) } : ok([entry])))
+      select(section, services[0].id)
+      expect(await section.findByRole('alert')).toHaveTextContent('Não foi possível carregar o histórico')
+
+      fails = false
+      fireEvent.click(section.getByRole('button', { name: 'Atualizar histórico' }))
+      expect(await section.findByText('Atualizou: Estado')).toBeInTheDocument()
+      expect(section.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    it('ignores a slow response for a previously selected service', async () => {
+      let finishFirst
+      const section = await openAuditAs((url) => (url.includes(services[0].id)
+        ? new Promise((resolve) => { finishFirst = () => resolve(ok([entry])) })
+        : ok([{ ...entry, id: 'entry-2', field: 'OPERATING_HOURS', oldValue: '9h', newValue: '10h' }])))
+      select(section, services[0].id)
+      select(section, otherService.id)
+      expect(await section.findByText('Atualizou: Horário')).toBeInTheDocument()
+
+      await act(async () => finishFirst())
+      expect(section.queryByText('Atualizou: Estado')).not.toBeInTheDocument()
+      expect(section.getByText('Atualizou: Horário')).toBeInTheDocument()
+    })
+  })
+
   it('does not show verification controls to non-admin users', async () => {
     global.fetch = vi.fn((url) => {
       if (url === '/api/v1/auth/login') {
@@ -391,6 +486,8 @@ describe('App', () => {
 
     expect(await screen.findByText('Cuidador informal')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Verificação de organizações' }))
+      .not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Histórico de alterações' }))
       .not.toBeInTheDocument()
   })
 
@@ -867,10 +964,84 @@ describe('App', () => {
 
     expect(await screen.findByRole('checkbox', { name: 'Acesso para cadeira de rodas' })).toBeChecked()
     fireEvent.click(screen.getByRole('checkbox', { name: 'Apoio auditivo' }))
+    fireEvent.change(screen.getByLabelText('Informação válida até'), { target: { value: '2999-01-01T10:00' } })
     fireEvent.click(screen.getByRole('button', { name: 'Guardar estado oficial' }))
 
     expect(await screen.findByText(/estado oficial guardado/)).toBeInTheDocument()
     expect(submitted.accessibilityTags).toEqual(['wheelchair_accessible', 'hearing_assistance'])
+  })
+
+  describe('validity period of a provider update', () => {
+    async function openProviderForm(service, saveResponse) {
+      const saves = []
+      global.fetch = vi.fn((url, options = {}) => {
+        if (url === '/api/v1/auth/login') {
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({ token: 'provider-token', role: 'PROVIDER', permissions: [] })
+          })
+        }
+        if (url.endsWith('/provider-status')) {
+          saves.push(JSON.parse(options.body))
+          return Promise.resolve(saveResponse(saves.at(-1)))
+        }
+        return Promise.resolve({ ok: true, json: async () => [service] })
+      })
+      render(<App />)
+      await openLoginPage()
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'sofia@example.com' } })
+      fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+      return { saves, input: await screen.findByLabelText('Informação válida até') }
+    }
+
+    it('starts with the current period and sends the chosen one in UTC', async () => {
+      const { saves, input } = await openProviderForm(
+        { ...services[0], validUntil: new Date('2998-05-04T09:30').toISOString(), expired: false },
+        (update) => ({ ok: true, json: async () => ({ ...services[0], ...update }) })
+      )
+      expect(input).toBeRequired()
+      expect(input).toHaveValue('2998-05-04T09:30')
+
+      fireEvent.change(input, { target: { value: '2999-01-01T10:00' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar estado oficial' }))
+
+      expect(await screen.findByText(/estado oficial guardado/)).toBeInTheDocument()
+      expect(saves).toHaveLength(1)
+      expect(saves[0].validUntil).toBe(new Date('2999-01-01T10:00').toISOString())
+    })
+
+    it('leaves an expired period empty and does not send a missing or past one', async () => {
+      const { saves, input } = await openProviderForm(
+        { ...services[0], validUntil: '2020-01-01T00:00:00Z', expired: true },
+        () => ({ ok: true, json: async () => services[0] })
+      )
+      expect(input).toHaveValue('')
+
+      // Submitting the form directly skips the browser's own validation.
+      for (const value of ['', '2020-01-01T10:00']) {
+        fireEvent.change(input, { target: { value } })
+        fireEvent.submit(input.form)
+        expect(await screen.findByRole('alert'))
+          .toHaveTextContent('Indique uma data e hora futuras até quando esta informação é válida.')
+      }
+      expect(saves).toHaveLength(0)
+    })
+
+    it('shows why the server rejected the update and keeps what the provider wrote', async () => {
+      const { input } = await openProviderForm(services[0], () => ({
+        ok: false,
+        json: async () => ({ detail: 'A data de validade tem de ser no futuro.' })
+      }))
+      fireEvent.change(screen.getByLabelText('Aviso oficial'), { target: { value: 'Obras até sexta' } })
+      fireEvent.change(input, { target: { value: '2999-01-01T10:00' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar estado oficial' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('A data de validade tem de ser no futuro.')
+      expect(screen.getByLabelText('Aviso oficial')).toHaveValue('Obras até sexta')
+      expect(input).toHaveValue('2999-01-01T10:00')
+      expect(screen.getByRole('button', { name: 'Guardar estado oficial' })).toBeEnabled()
+    })
   })
 
   it('clears the caregiver zone from the public search on logout', async () => {

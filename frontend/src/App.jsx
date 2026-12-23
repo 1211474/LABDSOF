@@ -10,6 +10,7 @@ import {
   fetchAdminOrganisations,
   fetchAdminProviders,
   fetchCurrentUser,
+  fetchServiceAudit,
   fetchServiceDetails,
   fetchServices,
   fetchProviderServices,
@@ -121,6 +122,20 @@ const TOOL_TITLES = {
   login: 'Iniciar sessão'
 }
 
+const AUDIT_ACTION_LABELS = {
+  UPDATE: 'Atualizou',
+  REMOVE: 'Removeu',
+  CONFIRM: 'Confirmou a informação sem alterações'
+}
+
+const AUDIT_FIELD_LABELS = {
+  STATUS: 'Estado',
+  OPERATING_HOURS: 'Horário',
+  OFFICIAL_NOTICE: 'Aviso oficial',
+  ACCESSIBILITY_TAGS: 'Acessibilidade',
+  VALID_UNTIL: 'Validade'
+}
+
 const NOTIFICATION_STATUS_LABELS = {
   PENDING: 'Notificação pendente',
   PROCESSING: 'Notificação a ser enviada',
@@ -131,6 +146,16 @@ const NOTIFICATION_STATUS_LABELS = {
 function formatLocalDateTime(value) {
   const localDate = new Date(value.getTime() - value.getTimezoneOffset() * 60_000)
   return localDate.toISOString().slice(0, 16)
+}
+
+// The input works in minutes, so the earliest selectable value is the next full minute.
+function earliestValidity() {
+  return formatLocalDateTime(new Date(Date.now() + 60_000))
+}
+
+function currentValidity(service) {
+  const validUntil = new Date(service.validUntil ?? '')
+  return Number.isNaN(validUntil.getTime()) || validUntil <= new Date() ? '' : formatLocalDateTime(validUntil)
 }
 
 function formatRequestDate(value) {
@@ -495,6 +520,136 @@ function CareIllustration() {
   )
 }
 
+function auditValue(field, value) {
+  if (!value) return 'Sem informação'
+  if (field === 'STATUS') return STATUS_LABELS[value] ?? value
+  if (field === 'VALID_UNTIL') return formatDate(value)
+  if (field === 'ACCESSIBILITY_TAGS') {
+    return value.split(',').map((tag) => ACCESSIBILITY_TAG_LABELS[tag] ?? tag).join(', ')
+  }
+  return value
+}
+
+function ServiceAuditHistory() {
+  const [services, setServices] = useState(null)
+  const [servicesError, setServicesError] = useState('')
+  const [serviceId, setServiceId] = useState('')
+  const [entries, setEntries] = useState(null)
+  const [error, setError] = useState('')
+  const [reloads, setReloads] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    fetchServices()
+      .then((data) => {
+        if (active) setServices(data)
+      })
+      .catch((requestError) => {
+        if (active) setServicesError(requestError.message)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  useEffect(() => {
+    setEntries(null)
+    setError('')
+    if (!serviceId) return
+
+    // A slow response for a previous service must not replace the selected one's history.
+    let active = true
+    fetchServiceAudit(serviceId)
+      .then((history) => {
+        if (active) setEntries(history)
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.message)
+      })
+    return () => {
+      active = false
+    }
+  }, [serviceId, reloads])
+
+  return (
+    <section
+      className="mb-8 rounded-2xl border-2 border-violet-800 bg-violet-50 p-5"
+      aria-labelledby="service-audit-title"
+    >
+      <h2 id="service-audit-title" className="text-2xl font-bold">Histórico de alterações</h2>
+      <p className="mt-2 text-slate-800">
+        Consulte quem alterou a informação de um serviço, o que mudou e quando. Os registos não podem ser editados nem apagados.
+      </p>
+
+      {servicesError ? (
+        <p className="mt-4 font-semibold text-red-950" role="alert">{servicesError}</p>
+      ) : (
+        <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto]">
+          <label className="grid gap-1">
+            Serviço a consultar
+            <select
+              className="min-h-12 w-full rounded-lg border-2 border-slate-500 bg-white px-3"
+              value={serviceId}
+              onChange={(event) => setServiceId(event.target.value)}
+              disabled={services === null}
+            >
+              <option value="">{services === null ? 'A carregar serviços...' : 'Selecione um serviço'}</option>
+              {(services ?? []).map((service) => (
+                <option key={service.id} value={service.id}>{service.name} · {service.source}</option>
+              ))}
+            </select>
+          </label>
+          {serviceId ? (
+            <button
+              className="min-h-12 self-end rounded-xl border-2 border-violet-900 bg-white px-5 py-3 font-bold text-violet-950 hover:bg-violet-100"
+              type="button"
+              onClick={() => setReloads((current) => current + 1)}
+            >
+              Atualizar histórico
+            </button>
+          ) : null}
+        </div>
+      )}
+
+      {!serviceId ? null : error ? (
+        <p className="mt-4 font-semibold text-red-950" role="alert">{error}</p>
+      ) : entries === null ? (
+        <p className="mt-4" role="status">A carregar histórico...</p>
+      ) : entries.length === 0 ? (
+        <p className="mt-4" role="status">Ainda não há alterações registadas para este serviço.</p>
+      ) : (
+        <ol className="mt-4 space-y-3" aria-label="Alterações registadas, da mais recente para a mais antiga">
+          {entries.map((entry) => (
+            <li key={entry.id} className="break-words rounded-xl border-2 border-slate-300 bg-white p-4">
+              <p className="font-bold">
+                {AUDIT_ACTION_LABELS[entry.action] ?? entry.action}
+                {entry.field ? `: ${AUDIT_FIELD_LABELS[entry.field] ?? entry.field}` : ''}
+              </p>
+              {entry.oldValue || entry.newValue ? (
+                <p className="mt-1">
+                  <span className="font-semibold">Antes:</span> {auditValue(entry.field, entry.oldValue)}
+                  {' → '}
+                  <span className="font-semibold">Depois:</span> {auditValue(entry.field, entry.newValue)}
+                </p>
+              ) : null}
+              <p className="mt-1 text-sm text-slate-700">
+                {[
+                  ROLE_LABELS[entry.actorRole] ?? entry.actorRole,
+                  entry.actorOrganisation,
+                  `ref. ${entry.actorId.slice(-8)}`
+                ].filter(Boolean).join(' · ')}
+              </p>
+              <p className="text-sm text-slate-700">
+                <time dateTime={entry.createdAt}>{formatDate(entry.createdAt)}</time>
+              </p>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  )
+}
+
 export default function App() {
   const [authUser, setAuthUser] = useState(null)
   const [activeView, setActiveView] = useState(() => viewFromHash(window.location.hash))
@@ -555,6 +710,7 @@ export default function App() {
   const [detailsMessage, setDetailsMessage] = useState('')
   const [providerServices, setProviderServices] = useState(null)
   const [providerServicesError, setProviderServicesError] = useState('')
+  const [providerSaveError, setProviderSaveError] = useState(null)
   const [providerSavingId, setProviderSavingId] = useState(null)
   const [providerStatusMessage, setProviderStatusMessage] = useState('')
 
@@ -717,6 +873,8 @@ export default function App() {
     if (authUser?.role !== 'PROVIDER') {
       setProviderServices(null)
       setProviderServicesError('')
+      setProviderSaveError(null)
+      setProviderStatusMessage('')
       return
     }
 
@@ -1051,16 +1209,27 @@ export default function App() {
   async function handleProviderStatusSave(event, service) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
-    setProviderSavingId(service.id)
     setProviderStatusMessage('')
-    setProviderServicesError('')
+    setProviderSaveError(null)
+
+    const validUntil = new Date(form.get('validUntil'))
+    if (Number.isNaN(validUntil.getTime()) || validUntil <= new Date()) {
+      setProviderSaveError({
+        serviceId: service.id,
+        message: 'Indique uma data e hora futuras até quando esta informação é válida.'
+      })
+      return
+    }
+
+    setProviderSavingId(service.id)
 
     try {
       const updated = await updateProviderServiceStatus(service.id, {
         status: form.get('status'),
         operatingHours: form.get('operatingHours').trim(),
         officialNotice: form.get('officialNotice').trim(),
-        accessibilityTags: form.getAll('accessibilityTags')
+        accessibilityTags: form.getAll('accessibilityTags'),
+        validUntil: validUntil.toISOString()
       })
       setProviderServices((current) => current.map((item) => (
         item.id === updated.id ? updated : item
@@ -1071,7 +1240,7 @@ export default function App() {
       setServiceDetail((current) => current?.id === updated.id ? updated : current)
       setProviderStatusMessage(`${updated.name}: estado oficial guardado.`)
     } catch (requestError) {
-      setProviderServicesError(requestError.message)
+      setProviderSaveError({ serviceId: service.id, message: requestError.message })
     } finally {
       setProviderSavingId(null)
     }
@@ -1551,7 +1720,7 @@ export default function App() {
         <ToolHeading
           name="admin"
           title="Administração de organizações"
-          description="Verifique organizações, atualize contactos públicos e associe prestadores."
+          description="Verifique organizações, atualize contactos públicos, associe prestadores e consulte o histórico de alterações."
         />
         <section
           className="mb-8 rounded-2xl border-2 border-violet-800 bg-violet-50 p-5"
@@ -1767,6 +1936,7 @@ export default function App() {
             )}
           </div>
         </section>
+        <ServiceAuditHistory />
         </>
       ) : (
         <AccessPrompt name="admin" title="Administração da plataforma" />
@@ -2355,6 +2525,26 @@ export default function App() {
                       className="rounded-lg border-2 border-slate-500 px-3 py-2"
                     />
                   </label>
+                  <div className="grid gap-1">
+                    <label htmlFor={`valid-until-${service.id}`}>Informação válida até</label>
+                    <input
+                      id={`valid-until-${service.id}`}
+                      name="validUntil"
+                      type="datetime-local"
+                      defaultValue={currentValidity(service)}
+                      min={earliestValidity()}
+                      max="9999-12-30T23:59"
+                      required
+                      aria-describedby={`valid-until-help-${service.id}`}
+                      className="min-h-12 rounded-lg border-2 border-slate-500 px-3"
+                    />
+                    <p id={`valid-until-help-${service.id}`} className="text-sm text-slate-700">
+                      Depois desta data, os cuidadores são avisados de que a informação pode estar desatualizada.
+                    </p>
+                  </div>
+                  {providerSaveError?.serviceId === service.id ? (
+                    <p className="font-semibold text-red-950" role="alert">{providerSaveError.message}</p>
+                  ) : null}
                   <button
                     className="min-h-12 rounded-xl bg-emerald-800 px-5 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:opacity-60"
                     type="submit"
