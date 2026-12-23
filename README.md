@@ -152,6 +152,25 @@ A missing, malformed or past `validUntil` returns `400` with the reason in `deta
 saved. A service of another organisation returns `403`. When the period ends, the information is
 shown as expired without any further action.
 
+### Correct or remove published information (US24)
+
+A verified provider corrects its services with the same `PATCH .../provider-status` request. It also
+accepts an optional `contactPhone`; a service can never be left without a telephone. To withdraw
+information, name the fields to remove:
+
+```bash
+curl -X DELETE "http://localhost:8080/api/v1/services/$SERVICE_ID/provider-information?fields=OPERATING_HOURS&fields=OFFICIAL_NOTICE" \
+  -H "Authorization: Bearer $PROVIDER_TOKEN"
+```
+
+- `fields` accepts `STATUS`, `OPERATING_HOURS`, `OFFICIAL_NOTICE` and `ACCESSIBILITY_TAGS`. A missing or
+  unknown field returns `400`; a service of another organisation returns `403`.
+- A removed status becomes unknown, so the service no longer matches the open or closed filters.
+  Removed hours are shown as "Horário não indicado — confirme por telefone".
+- Removing a field does not renew what stays published: it keeps the validity period it already had.
+- Removals and corrections are recorded in the audit history (US25). Removing something that is not
+  published changes and records nothing.
+
 ## Plain-language service navigation (US06)
 
 The Support Assistant Service accepts a caregiver's question in plain language and translates it

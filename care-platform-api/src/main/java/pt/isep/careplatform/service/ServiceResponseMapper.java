@@ -32,9 +32,14 @@ public class ServiceResponseMapper {
     }
 
     public ServiceResponse toResponse(SupportService service) {
-        Instant validUntil = service.getValidUntil() != null
+        Instant validUntil = validUntil(service);
+        return ServiceResponse.from(service, validUntil, clock.instant().isAfter(validUntil));
+    }
+
+    /** The end of the period that applies now, whether the provider set it or it is the default. */
+    public Instant validUntil(SupportService service) {
+        return service.getValidUntil() != null
                 ? service.getValidUntil()
                 : service.getLastUpdated().plus(validity);
-        return ServiceResponse.from(service, validUntil, clock.instant().isAfter(validUntil));
     }
 }

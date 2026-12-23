@@ -1044,6 +1044,129 @@ describe('App', () => {
     })
   })
 
+  describe('correcting and removing published information', () => {
+    const published = {
+      ...services[0],
+      officialNotice: 'Obras no balcão',
+      accessibilityTags: ['hearing_assistance'],
+      validUntil: new Date('2998-05-04T09:30').toISOString()
+    }
+
+    async function openForm(service, respond) {
+      const calls = []
+      global.fetch = vi.fn((url, options = {}) => {
+        if (url === '/api/v1/auth/login') {
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({ token: 'provider-token', role: 'PROVIDER', permissions: [] })
+          })
+        }
+        if (options.method === 'PATCH' || options.method === 'DELETE') {
+          calls.push({ url, method: options.method, body: options.body && JSON.parse(options.body) })
+          return Promise.resolve(respond(calls.at(-1)))
+        }
+        return Promise.resolve({ ok: true, json: async () => [service] })
+      })
+      render(<App />)
+      await openLoginPage()
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'sofia@example.com' } })
+      fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+      const form = (await screen.findByLabelText('Informação válida até')).form
+      return { calls, form }
+    }
+
+    it('removes one field after confirmation and keeps edits that are not saved yet', async () => {
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+      const { calls, form } = await openForm(published, () => (
+        { ok: true, json: async () => ({ ...published, operatingHours: null }) }
+      ))
+      fireEvent.change(screen.getByLabelText('Aviso oficial'), { target: { value: 'Rascunho' } })
+      fireEvent.change(screen.getByLabelText('Horário'), { target: { value: '10h' } })
+
+      fireEvent.click(screen.getByRole('button', { name: 'Remover horário' }))
+      expect(calls).toHaveLength(0)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Remover horário' }))
+      expect(await within(form).findByRole('status')).toHaveTextContent('informação removida (horário)')
+      expect(calls).toEqual([{
+        url: `/api/v1/services/${published.id}/provider-information?fields=OPERATING_HOURS`,
+        method: 'DELETE',
+        body: undefined
+      }])
+      expect(screen.getByLabelText('Horário')).toHaveValue('')
+      expect(screen.getByLabelText('Aviso oficial')).toHaveValue('Rascunho')
+      expect(screen.queryByRole('button', { name: 'Remover horário' })).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('link', { name: 'Encontrar serviços' }))
+      expect(await screen.findByText('Horário não indicado — confirme por telefone')).toBeInTheDocument()
+      expect(await screen.findByRole('link', { name: 'Ligar para Farmácia da Boavista' })).toHaveAttribute('href', `tel:${published.contactPhone}`)
+      confirm.mockRestore()
+    })
+
+    it('clears the status and accessibility inputs when they are removed', async () => {
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+      let current = published
+      await openForm(published, ({ url }) => {
+        current = url.endsWith('STATUS')
+          ? { ...current, currentStatus: 'UNKNOWN' }
+          : { ...current, accessibilityTags: [] }
+        const body = current
+        return { ok: true, json: async () => body }
+      })
+
+      fireEvent.click(screen.getByRole('button', { name: 'Remover estado' }))
+      await screen.findByText(/informação removida \(estado\)/)
+      expect(screen.getByLabelText('Estado de funcionamento')).toHaveValue('UNKNOWN')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Remover acessibilidade' }))
+      await screen.findByText(/informação removida \(acessibilidade\)/)
+      screen.getAllByRole('checkbox', { name: 'Apoio auditivo' }).forEach((box) => expect(box).not.toBeChecked())
+      confirm.mockRestore()
+    })
+
+    it('only offers to remove what is published', async () => {
+      await openForm(
+        { ...published, currentStatus: 'UNKNOWN', operatingHours: null, officialNotice: null, accessibilityTags: [] },
+        () => ({ ok: true, json: async () => published })
+      )
+      expect(screen.queryByRole('button', { name: /^Remover/ })).not.toBeInTheDocument()
+    })
+
+    it('says why a removal failed and changes nothing', async () => {
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+      const { form } = await openForm(published, () => ({ ok: false, json: async () => ({}) }))
+
+      fireEvent.click(screen.getByRole('button', { name: 'Remover aviso oficial' }))
+      expect(await within(form).findByRole('alert')).toHaveTextContent('Não foi possível remover a informação.')
+      expect(screen.getByLabelText('Aviso oficial')).toHaveValue('Obras no balcão')
+      expect(screen.getByRole('button', { name: 'Remover aviso oficial' })).toBeEnabled()
+      confirm.mockRestore()
+    })
+
+    it('sends a corrected telephone, but only when it is valid and has changed', async () => {
+      const { calls, form } = await openForm(published, ({ body }) => (
+        { ok: true, json: async () => ({ ...published, ...body }) }
+      ))
+      const phone = screen.getByLabelText('Telefone do serviço')
+
+      fireEvent.change(phone, { target: { value: 'ligue-me' } })
+      fireEvent.submit(form)
+      expect(await within(form).findByRole('alert')).toHaveTextContent('Indique um telefone válido')
+      expect(calls).toHaveLength(0)
+
+      fireEvent.change(phone, { target: { value: ' +351 220 000 009 ' } })
+      fireEvent.submit(form)
+      await within(form).findByRole('status')
+      expect(calls[0].body.contactPhone).toBe('+351 220 000 009')
+
+      fireEvent.change(phone, { target: { value: '+351 220 000 009' } })
+      fireEvent.submit(form)
+      await waitFor(() => expect(calls).toHaveLength(2))
+      expect(calls[1].body).not.toHaveProperty('contactPhone')
+    })
+  })
+
   it('clears the caregiver zone from the public search on logout', async () => {
     await openDashboard({ profile: dashboardProfile })
     await screen.findByRole('link', { name: 'Ligar para João' })

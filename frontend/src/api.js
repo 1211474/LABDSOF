@@ -46,6 +46,16 @@ export async function updateProviderServiceStatus(serviceId, update) {
   return body
 }
 
+export async function removeProviderServiceInformation(serviceId, field) {
+  const response = await fetch(
+    apiUrl(`/api/v1/services/${serviceId}/provider-information?fields=${encodeURIComponent(field)}`),
+    { method: 'DELETE', headers: authenticatedHeaders() }
+  )
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(body.detail || 'Não foi possível remover a informação.')
+  return body
+}
+
 export async function login(email, password) {
   const response = await fetch(apiUrl('/api/v1/auth/login'), {
     method: 'POST',

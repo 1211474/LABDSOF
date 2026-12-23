@@ -6,6 +6,7 @@ import org.springframework.transaction.annotation.Transactional;
 import pt.isep.careplatform.entity.ServiceAuditAction;
 import pt.isep.careplatform.entity.ServiceAuditEntry;
 import pt.isep.careplatform.entity.ServiceAuditField;
+import pt.isep.careplatform.entity.ServiceStatus;
 import pt.isep.careplatform.entity.SupportService;
 import pt.isep.careplatform.entity.User;
 import pt.isep.careplatform.repository.ServiceAuditEntryRepository;
@@ -35,12 +36,13 @@ public class ServiceAuditRecorder {
         this.clock = clock;
     }
 
-    /** The audited values of a service at one moment; blank values count as absent. */
+    /** The audited values of a service at one moment; blank values and an unknown status count as absent. */
     public record Snapshot(Map<ServiceAuditField, String> values) {
 
         public static Snapshot of(SupportService service) {
             Map<ServiceAuditField, String> values = new EnumMap<>(ServiceAuditField.class);
-            put(values, ServiceAuditField.STATUS, service.getCurrentStatus().name());
+            put(values, ServiceAuditField.STATUS, service.getCurrentStatus() == ServiceStatus.UNKNOWN
+                    ? null : service.getCurrentStatus().name());
             put(values, ServiceAuditField.OPERATING_HOURS, service.getOperatingHours());
             put(values, ServiceAuditField.OFFICIAL_NOTICE, service.getOfficialNotice());
             put(values, ServiceAuditField.ACCESSIBILITY_TAGS, service.getAccessibilityTags().stream()
@@ -49,6 +51,7 @@ public class ServiceAuditRecorder {
                     .collect(Collectors.joining(",")));
             put(values, ServiceAuditField.VALID_UNTIL,
                     service.getValidUntil() == null ? null : service.getValidUntil().toString());
+            put(values, ServiceAuditField.CONTACT_PHONE, service.getContactPhone());
             return new Snapshot(values);
         }
 

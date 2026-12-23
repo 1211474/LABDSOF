@@ -8,6 +8,7 @@ import {
   fetchAdminProviders,
   fetchServiceAudit,
   setOrganisationVerification,
+  removeProviderServiceInformation,
   updateOrganisationDetails,
   updateProviderServiceStatus
 } from './api'
@@ -212,6 +213,29 @@ describe('provider service update', () => {
     })
     await expect(updateProviderServiceStatus('service-1', update))
       .rejects.toThrow('A data de validade tem de ser no futuro.')
+  })
+})
+
+describe('provider information removal', () => {
+  afterEach(() => {
+    window.localStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  it('removes one field and reports a failure', async () => {
+    window.localStorage.setItem('carebnb.token', 'provider-token')
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: 'service-1', operatingHours: null }) })
+      .mockResolvedValueOnce({ ok: false, json: async () => ({}) })
+
+    await expect(removeProviderServiceInformation('service-1', 'OPERATING_HOURS'))
+      .resolves.toEqual({ id: 'service-1', operatingHours: null })
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/v1/services/service-1/provider-information?fields=OPERATING_HOURS',
+      { method: 'DELETE', headers: { Authorization: 'Bearer provider-token' } }
+    )
+    await expect(removeProviderServiceInformation('service-1', 'STATUS'))
+      .rejects.toThrow('Não foi possível remover a informação.')
   })
 })
 

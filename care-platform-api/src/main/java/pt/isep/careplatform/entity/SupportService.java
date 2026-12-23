@@ -45,7 +45,8 @@ public class SupportService {
     @Column(name = "coarse_location", nullable = false, length = 120)
     private String coarseLocation;
 
-    @Column(name = "operating_hours", nullable = false, length = 120)
+    /** Null means the provider removed the hours or never indicated them (US24). */
+    @Column(name = "operating_hours", length = 120)
     private String operatingHours;
 
     @Enumerated(EnumType.STRING)
@@ -191,6 +192,16 @@ public class SupportService {
         this.officialNotice = officialNotice;
         this.validUntil = validUntil;
         this.lastUpdated = Instant.now();
+    }
+
+    public void updateContactPhone(String contactPhone) {
+        this.contactPhone = contactPhone;
+        this.lastUpdated = Instant.now();
+    }
+
+    /** Makes the period that already applied explicit, so that a later change does not renew it. */
+    public void keepValidUntil(Instant validUntil) {
+        this.validUntil = validUntil;
     }
 
     /**
