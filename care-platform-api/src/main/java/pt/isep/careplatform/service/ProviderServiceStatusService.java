@@ -22,15 +22,18 @@ public class ProviderServiceStatusService {
     private final UserRepository userRepository;
     private final SupportServiceRepository supportServiceRepository;
     private final ServiceResponseMapper responseMapper;
+    private final ServiceAuditRecorder auditRecorder;
 
     public ProviderServiceStatusService(
             UserRepository userRepository,
             SupportServiceRepository supportServiceRepository,
-            ServiceResponseMapper responseMapper
+            ServiceResponseMapper responseMapper,
+            ServiceAuditRecorder auditRecorder
     ) {
         this.userRepository = userRepository;
         this.supportServiceRepository = supportServiceRepository;
         this.responseMapper = responseMapper;
+        this.auditRecorder = auditRecorder;
     }
 
     @Transactional(readOnly = true)
@@ -55,12 +58,13 @@ public class ProviderServiceStatusService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "A organização do prestador não está verificada");
         }
 
-        SupportService supportService = supportServiceRepository.findById(serviceId)
+        SupportService supportService = supportServiceRepository.findByIdForUpdate(serviceId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Serviço não encontrado"));
         if (!supportService.getOrganisation().getId().equals(provider.getOrganisation().getId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Não pode atualizar este serviço");
         }
 
+        var before = ServiceAuditRecorder.Snapshot.of(supportService);
         String operatingHours = request.operatingHours() == null
                 ? supportService.getOperatingHours()
                 : request.operatingHours().trim();
@@ -71,6 +75,7 @@ public class ProviderServiceStatusService {
         if (request.accessibilityTags() != null) {
             supportService.updateAccessibilityTags(AccessibilityTags.parse(request.accessibilityTags()));
         }
+        auditRecorder.record(provider, serviceId, before, ServiceAuditRecorder.Snapshot.of(supportService));
         return responseMapper.toResponse(supportService);
     }
 

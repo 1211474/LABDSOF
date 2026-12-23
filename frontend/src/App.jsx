@@ -10,6 +10,7 @@ import {
   fetchAdminOrganisations,
   fetchAdminProviders,
   fetchCurrentUser,
+  fetchServiceAudit,
   fetchServiceDetails,
   fetchServices,
   fetchProviderServices,
@@ -119,6 +120,19 @@ const TOOL_TITLES = {
   provider: 'Os meus serviços',
   admin: 'Administração',
   login: 'Iniciar sessão'
+}
+
+const AUDIT_ACTION_LABELS = {
+  UPDATE: 'Atualizou',
+  REMOVE: 'Removeu',
+  CONFIRM: 'Confirmou a informação sem alterações'
+}
+
+const AUDIT_FIELD_LABELS = {
+  STATUS: 'Estado',
+  OPERATING_HOURS: 'Horário',
+  OFFICIAL_NOTICE: 'Aviso oficial',
+  ACCESSIBILITY_TAGS: 'Acessibilidade'
 }
 
 const NOTIFICATION_STATUS_LABELS = {
@@ -492,6 +506,135 @@ function CareIllustration() {
       <circle cx="157" cy="48" r="17" fill="#FDE68A" />
       <path d="M153 48h8m-4-4v8" stroke="#78350F" strokeLinecap="round" strokeWidth="3" />
     </svg>
+  )
+}
+
+function auditValue(field, value) {
+  if (!value) return 'Sem informação'
+  if (field === 'STATUS') return STATUS_LABELS[value] ?? value
+  if (field === 'ACCESSIBILITY_TAGS') {
+    return value.split(',').map((tag) => ACCESSIBILITY_TAG_LABELS[tag] ?? tag).join(', ')
+  }
+  return value
+}
+
+function ServiceAuditHistory() {
+  const [services, setServices] = useState(null)
+  const [servicesError, setServicesError] = useState('')
+  const [serviceId, setServiceId] = useState('')
+  const [entries, setEntries] = useState(null)
+  const [error, setError] = useState('')
+  const [reloads, setReloads] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    fetchServices()
+      .then((data) => {
+        if (active) setServices(data)
+      })
+      .catch((requestError) => {
+        if (active) setServicesError(requestError.message)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  useEffect(() => {
+    setEntries(null)
+    setError('')
+    if (!serviceId) return
+
+    // A slow response for a previous service must not replace the selected one's history.
+    let active = true
+    fetchServiceAudit(serviceId)
+      .then((history) => {
+        if (active) setEntries(history)
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.message)
+      })
+    return () => {
+      active = false
+    }
+  }, [serviceId, reloads])
+
+  return (
+    <section
+      className="mb-8 rounded-2xl border-2 border-violet-800 bg-violet-50 p-5"
+      aria-labelledby="service-audit-title"
+    >
+      <h2 id="service-audit-title" className="text-2xl font-bold">Histórico de alterações</h2>
+      <p className="mt-2 text-slate-800">
+        Consulte quem alterou a informação de um serviço, o que mudou e quando. Os registos não podem ser editados nem apagados.
+      </p>
+
+      {servicesError ? (
+        <p className="mt-4 font-semibold text-red-950" role="alert">{servicesError}</p>
+      ) : (
+        <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto]">
+          <label className="grid gap-1">
+            Serviço a consultar
+            <select
+              className="min-h-12 w-full rounded-lg border-2 border-slate-500 bg-white px-3"
+              value={serviceId}
+              onChange={(event) => setServiceId(event.target.value)}
+              disabled={services === null}
+            >
+              <option value="">{services === null ? 'A carregar serviços...' : 'Selecione um serviço'}</option>
+              {(services ?? []).map((service) => (
+                <option key={service.id} value={service.id}>{service.name} · {service.source}</option>
+              ))}
+            </select>
+          </label>
+          {serviceId ? (
+            <button
+              className="min-h-12 self-end rounded-xl border-2 border-violet-900 bg-white px-5 py-3 font-bold text-violet-950 hover:bg-violet-100"
+              type="button"
+              onClick={() => setReloads((current) => current + 1)}
+            >
+              Atualizar histórico
+            </button>
+          ) : null}
+        </div>
+      )}
+
+      {!serviceId ? null : error ? (
+        <p className="mt-4 font-semibold text-red-950" role="alert">{error}</p>
+      ) : entries === null ? (
+        <p className="mt-4" role="status">A carregar histórico...</p>
+      ) : entries.length === 0 ? (
+        <p className="mt-4" role="status">Ainda não há alterações registadas para este serviço.</p>
+      ) : (
+        <ol className="mt-4 space-y-3" aria-label="Alterações registadas, da mais recente para a mais antiga">
+          {entries.map((entry) => (
+            <li key={entry.id} className="break-words rounded-xl border-2 border-slate-300 bg-white p-4">
+              <p className="font-bold">
+                {AUDIT_ACTION_LABELS[entry.action] ?? entry.action}
+                {entry.field ? `: ${AUDIT_FIELD_LABELS[entry.field] ?? entry.field}` : ''}
+              </p>
+              {entry.oldValue || entry.newValue ? (
+                <p className="mt-1">
+                  <span className="font-semibold">Antes:</span> {auditValue(entry.field, entry.oldValue)}
+                  {' → '}
+                  <span className="font-semibold">Depois:</span> {auditValue(entry.field, entry.newValue)}
+                </p>
+              ) : null}
+              <p className="mt-1 text-sm text-slate-700">
+                {[
+                  ROLE_LABELS[entry.actorRole] ?? entry.actorRole,
+                  entry.actorOrganisation,
+                  `ref. ${entry.actorId.slice(0, 8)}`
+                ].filter(Boolean).join(' · ')}
+              </p>
+              <p className="text-sm text-slate-700">
+                <time dateTime={entry.createdAt}>{formatDate(entry.createdAt)}</time>
+              </p>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
   )
 }
 
@@ -1551,7 +1694,7 @@ export default function App() {
         <ToolHeading
           name="admin"
           title="Administração de organizações"
-          description="Verifique organizações, atualize contactos públicos e associe prestadores."
+          description="Verifique organizações, atualize contactos públicos, associe prestadores e consulte o histórico de alterações."
         />
         <section
           className="mb-8 rounded-2xl border-2 border-violet-800 bg-violet-50 p-5"
@@ -1767,6 +1910,7 @@ export default function App() {
             )}
           </div>
         </section>
+        <ServiceAuditHistory />
         </>
       ) : (
         <AccessPrompt name="admin" title="Administração da plataforma" />

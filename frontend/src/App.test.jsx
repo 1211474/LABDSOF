@@ -367,6 +367,101 @@ describe('App', () => {
     expect(screen.queryByTestId('organisation-public-details')).not.toBeInTheDocument()
   })
 
+  describe('service audit history', () => {
+    const otherService = { ...services[0], id: 'service-2', name: 'Centro de Dia' }
+    const entry = {
+      id: 'entry-1',
+      actorId: '12345678-aaaa-bbbb-cccc-000000000000',
+      actorRole: 'PROVIDER',
+      actorOrganisation: 'Farmácia da Boavista',
+      action: 'UPDATE',
+      field: 'STATUS',
+      oldValue: 'OPEN',
+      newValue: 'CLOSED',
+      createdAt: '2026-12-20T10:30:00Z'
+    }
+    const ok = (body) => ({ ok: true, json: async () => body })
+
+    async function openAuditAs(audit) {
+      global.fetch = vi.fn((url) => {
+        if (url === '/api/v1/auth/login') {
+          return Promise.resolve(ok({ token: 'admin-token', role: 'PLATFORM_ADMIN', permissions: [] }))
+        }
+        if (url.endsWith('/audit')) return Promise.resolve(audit(url))
+        if (url.startsWith('/api/v1/admin/')) return Promise.resolve(ok([]))
+        return Promise.resolve(ok([services[0], otherService]))
+      })
+      render(<App />)
+      await openLoginPage()
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'admin@example.com' } })
+      fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+      const section = within(await screen.findByRole('region', { name: 'Histórico de alterações' }))
+      await section.findByRole('option', { name: /Centro de Dia/ })
+      return section
+    }
+
+    function select(section, id) {
+      fireEvent.change(section.getByLabelText('Serviço a consultar'), { target: { value: id } })
+    }
+
+    it('shows actor, action and timestamp of each change', async () => {
+      const section = await openAuditAs(() => ok([
+        entry,
+        { ...entry, id: 'entry-2', action: 'REMOVE', field: 'OFFICIAL_NOTICE', oldValue: null, newValue: null },
+        { ...entry, id: 'entry-3', field: 'ACCESSIBILITY_TAGS', oldValue: null, newValue: 'wheelchair_accessible' },
+        { ...entry, id: 'entry-4', action: 'CONFIRM', field: null, oldValue: null, newValue: null }
+      ]))
+      select(section, services[0].id)
+
+      const items = await section.findAllByRole('listitem')
+      expect(items).toHaveLength(4)
+      expect(items[0]).toHaveTextContent('Atualizou: Estado')
+      expect(items[0]).toHaveTextContent(/Antes: Aberto → Depois: Fechado/)
+      expect(items[0]).toHaveTextContent('Prestador · Farmácia da Boavista · ref. 12345678')
+      expect(items[0].querySelector('time')).toHaveAttribute('datetime', entry.createdAt)
+      expect(items[0].querySelector('time')).toHaveTextContent('20/12/26')
+      expect(items[1]).toHaveTextContent('Removeu: Aviso oficial')
+      expect(items[1]).not.toHaveTextContent('Antes:')
+      expect(items[2]).toHaveTextContent('Antes: Sem informação')
+      expect(items[2]).not.toHaveTextContent('wheelchair_accessible')
+      expect(items[3]).toHaveTextContent('Confirmou a informação sem alterações')
+    })
+
+    it('says when a service has no recorded changes', async () => {
+      const section = await openAuditAs(() => ok([]))
+      select(section, services[0].id)
+
+      expect(await section.findByText('Ainda não há alterações registadas para este serviço.')).toBeInTheDocument()
+    })
+
+    it('reports a failure and recovers when refreshed', async () => {
+      let fails = true
+      const section = await openAuditAs(() => (fails ? { ok: false, status: 500, json: async () => ({}) } : ok([entry])))
+      select(section, services[0].id)
+      expect(await section.findByRole('alert')).toHaveTextContent('Não foi possível carregar o histórico')
+
+      fails = false
+      fireEvent.click(section.getByRole('button', { name: 'Atualizar histórico' }))
+      expect(await section.findByText('Atualizou: Estado')).toBeInTheDocument()
+      expect(section.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    it('ignores a slow response for a previously selected service', async () => {
+      let finishFirst
+      const section = await openAuditAs((url) => (url.includes(services[0].id)
+        ? new Promise((resolve) => { finishFirst = () => resolve(ok([entry])) })
+        : ok([{ ...entry, id: 'entry-2', field: 'OPERATING_HOURS', oldValue: '9h', newValue: '10h' }])))
+      select(section, services[0].id)
+      select(section, otherService.id)
+      expect(await section.findByText('Atualizou: Horário')).toBeInTheDocument()
+
+      await act(async () => finishFirst())
+      expect(section.queryByText('Atualizou: Estado')).not.toBeInTheDocument()
+      expect(section.getByText('Atualizou: Horário')).toBeInTheDocument()
+    })
+  })
+
   it('does not show verification controls to non-admin users', async () => {
     global.fetch = vi.fn((url) => {
       if (url === '/api/v1/auth/login') {
@@ -391,6 +486,8 @@ describe('App', () => {
 
     expect(await screen.findByText('Cuidador informal')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Verificação de organizações' }))
+      .not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Histórico de alterações' }))
       .not.toBeInTheDocument()
   })
 

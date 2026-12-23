@@ -248,6 +248,25 @@ Omitted or `null` fields are unchanged; an empty string clears an optional field
 results expose the verification state and the organisation's public contact details. The
 provider-to-organisation assignment and status-publishing workflow are outside US15.
 
+## Audit history of service information (US25)
+
+Every provider save on a service writes audit entries in the same database transaction, so a change
+cannot be committed without its history, or the reverse. There is one entry per changed field, with
+the actor, the action (`UPDATE`, `REMOVE` when a value was cleared, `CONFIRM` when the provider saved
+without changing anything) and the timestamp. Only a `PLATFORM_ADMIN` can read it, in the
+**Histórico de alterações** panel or through the API, newest first:
+
+```bash
+curl http://localhost:8080/api/v1/admin/services/<service-id>/audit \
+  -H "Authorization: Bearer <platform-admin-token>"
+```
+
+- Entries are append-only: the API has no write endpoint and PostgreSQL triggers reject `UPDATE`,
+  `DELETE` and `TRUNCATE` on `service_audit_entries`.
+- The actor is shown by account reference, role and organisation, never by email. The text of an
+  official notice is not copied; the entry only says that it was updated or removed.
+- The external data sync (US40) is not a provider action and is not audited.
+
 ## Answer grounding in verified data (US07)
 
 Before any answer text is produced, the navigator runs a grounding step over the application

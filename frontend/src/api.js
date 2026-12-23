@@ -92,6 +92,17 @@ export async function fetchAdminProviders() {
   return body
 }
 
+export async function fetchServiceAudit(serviceId) {
+  const response = await fetch(apiUrl(`/api/v1/admin/services/${serviceId}/audit`), {
+    headers: authenticatedHeaders()
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(body.detail || 'Não foi possível carregar o histórico de alterações.')
+  }
+  return body
+}
+
 export async function assignProviderOrganisation(providerId, organisationId) {
   const response = await fetch(apiUrl(`/api/v1/admin/providers/${providerId}/organisation`), {
     method: 'PUT',
