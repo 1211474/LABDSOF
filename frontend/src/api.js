@@ -46,6 +46,16 @@ export async function updateProviderServiceStatus(serviceId, update) {
   return body
 }
 
+export async function removeProviderServiceInformation(serviceId, field) {
+  const response = await fetch(
+    apiUrl(`/api/v1/services/${serviceId}/provider-information?fields=${encodeURIComponent(field)}`),
+    { method: 'DELETE', headers: authenticatedHeaders() }
+  )
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(body.detail || 'Não foi possível remover a informação.')
+  return body
+}
+
 export async function login(email, password) {
   const response = await fetch(apiUrl('/api/v1/auth/login'), {
     method: 'POST',
@@ -88,6 +98,17 @@ export async function fetchAdminProviders() {
   const body = await response.json().catch(() => ({}))
   if (!response.ok) {
     throw new Error(body.detail || 'Não foi possível carregar os prestadores.')
+  }
+  return body
+}
+
+export async function fetchServiceAudit(serviceId) {
+  const response = await fetch(apiUrl(`/api/v1/admin/services/${serviceId}/audit`), {
+    headers: authenticatedHeaders()
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(body.detail || 'Não foi possível carregar o histórico de alterações.')
   }
   return body
 }

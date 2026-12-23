@@ -226,12 +226,16 @@ public class AiNavigatorService {
                     .append(" (").append(service.coarseLocation())
                     .append("; estado: ").append(statusLabel(service.currentStatus()))
                     .append(service.expired() ? " (por confirmar)" : "")
-                    .append("; horário: ").append(service.operatingHours())
+                    .append("; horário: ").append(hoursLabel(service.operatingHours()))
                     .append("; telefone: ").append(service.contactPhone())
                     .append(")");
         }
 
         answer.append('.');
+    }
+
+    private String hoursLabel(String operatingHours) {
+        return operatingHours == null || operatingHours.isBlank() ? "não indicado" : operatingHours;
     }
 
     private void appendExpiryWarning(StringBuilder answer, List<GroundedService> results) {
