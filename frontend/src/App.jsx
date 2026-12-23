@@ -6,6 +6,7 @@ import {
   askNavigator,
   createCaregiverProfile,
   createSupportRequest,
+  fetchAccessGrants,
   fetchCaregiverProfile,
   fetchAdminOrganisations,
   fetchAdminProviders,
@@ -13,10 +14,14 @@ import {
   fetchServiceDetails,
   fetchServices,
   fetchProviderServices,
+  fetchSharedProfile,
+  fetchSharedProfiles,
   fetchSupportRequests,
+  grantProfileAccess,
   login,
   removeCareRecipient,
   removeEmergencyContact,
+  revokeProfileAccess,
   setOrganisationVerification,
   updateCareRecipient,
   updateCaregiverProfile,
@@ -495,6 +500,561 @@ function CareIllustration() {
   )
 }
 
+const FIELD_CLASS = 'mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg'
+const PRIMARY_BUTTON_CLASS = 'min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 disabled:opacity-60'
+const SECONDARY_BUTTON_CLASS = 'min-h-12 rounded-xl border-2 border-slate-600 bg-white px-5 py-2 font-bold hover:bg-slate-100 disabled:opacity-60'
+const REMOVE_BUTTON_CLASS = 'min-h-12 rounded-xl border-2 border-red-700 bg-white px-5 py-2 font-bold text-red-900 disabled:opacity-60'
+
+function Feedback({ value }) {
+  if (!value) return null
+  return value.error
+    ? <p className="mt-3 font-semibold text-red-950" role="alert">{value.error}</p>
+    : <p className="mt-3 font-semibold text-emerald-950" role="status">{value.success}</p>
+}
+
+/** Where a caregiver chooses which family members can open their profile. */
+function FamilyAccess({ caregiverId, ownEmail }) {
+  const [grants, setGrants] = useState(null)
+  const [loadError, setLoadError] = useState(false)
+  const [feedback, setFeedback] = useState(null)
+  const [saving, setSaving] = useState(false)
+
+  async function load() {
+    setLoadError(false)
+    try {
+      setGrants(await fetchAccessGrants(caregiverId))
+    } catch {
+      setLoadError(true)
+    }
+  }
+
+  useEffect(() => {
+    void load()
+  }, [caregiverId])
+
+  async function handleGrant(event) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const email = form.elements.email.value.trim().toLowerCase()
+    if (email === ownEmail.trim().toLowerCase()) {
+      setFeedback({ error: 'Este é o seu email. Indique o email da pessoa que o vai ajudar.' })
+      return
+    }
+
+    setSaving(true)
+    setFeedback(null)
+    try {
+      const grant = await grantProfileAccess(caregiverId, email)
+      setGrants((current) => [...(current ?? []), grant])
+      form.reset()
+      setFeedback({ success: `${grant.email} já pode ver e alterar o seu perfil, ao entrar com essa conta.` })
+    } catch (requestError) {
+      setFeedback({
+        error: requestError.status === 409
+          ? 'Esta pessoa já tem acesso ao seu perfil.'
+          : requestError.status === 400
+            ? 'Confirme o email. Tem de ser um email válido e diferente do seu.'
+            : 'Não foi possível dar acesso. Tente novamente.'
+      })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleRevoke(grant) {
+    if (!window.confirm(`Retirar o acesso de ${grant.email}? Esta pessoa deixa de ver o seu perfil.`)) return
+    setSaving(true)
+    setFeedback(null)
+    try {
+      await revokeProfileAccess(caregiverId, grant.id)
+    } catch (requestError) {
+      // Already revoked, for example in another window.
+      if (requestError.status !== 404) {
+        setFeedback({ error: 'Não foi possível retirar o acesso. Tente novamente.' })
+        return
+      }
+    } finally {
+      setSaving(false)
+    }
+    setGrants((current) => current.filter((item) => item.id !== grant.id))
+    setFeedback({ success: `${grant.email} já não tem acesso ao seu perfil.` })
+  }
+
+  return (
+    <section className="mb-8 rounded-2xl border-2 border-sky-800 bg-sky-50 p-5" aria-labelledby="family-access-title">
+      <h2 id="family-access-title" className="text-2xl font-bold">Acesso de familiares</h2>
+      <p className="mt-2 text-slate-800">
+        Pode deixar um familiar ajudar com o seu perfil. Essa pessoa vai poder ver e alterar o seu nome, telefone e zona,
+        as pessoas acompanhadas e os contactos de emergência.
+      </p>
+      <p className="mt-2 text-slate-800">
+        Não vai poder ver nem criar pedidos de apoio, nem dar acesso a outras pessoas. Pode retirar o acesso quando quiser.
+      </p>
+
+      <form className="mt-4" onSubmit={handleGrant}>
+        <label className="block">
+          <span className="block font-semibold">Email do familiar</span>
+          <input
+            className={FIELD_CLASS}
+            name="email"
+            type="email"
+            maxLength={320}
+            autoComplete="off"
+            aria-describedby="family-access-hint"
+            required
+          />
+        </label>
+        <p id="family-access-hint" className="mt-1 text-sm text-slate-700">
+          Use o email da conta de cuidador que essa pessoa tem no CareBnB. Confirme-o bem antes de continuar.
+        </p>
+        <label className="mt-3 flex min-h-12 items-center gap-3 rounded-xl border-2 border-slate-400 bg-white px-4 py-2">
+          <input className="h-6 w-6 shrink-0" type="checkbox" name="consent" required />
+          <span>Autorizo esta pessoa a ver e alterar o meu perfil.</span>
+        </label>
+        <button className={`mt-4 ${PRIMARY_BUTTON_CLASS}`} type="submit" disabled={saving}>Dar acesso</button>
+      </form>
+      <Feedback value={feedback} />
+
+      <h3 className="mt-6 text-xl font-bold">Quem tem acesso</h3>
+      {loadError ? (
+        <div className="mt-2">
+          <p className="font-semibold text-red-950" role="alert">Não foi possível carregar quem tem acesso.</p>
+          <button className={`mt-3 ${SECONDARY_BUTTON_CLASS}`} type="button" onClick={() => void load()}>
+            Tentar novamente
+          </button>
+        </div>
+      ) : grants === null ? (
+        <p className="mt-2" role="status">A carregar acessos...</p>
+      ) : grants.length === 0 ? (
+        <p className="mt-2">Só você tem acesso ao seu perfil.</p>
+      ) : (
+        <ul className="mt-2 space-y-2">
+          {grants.map((grant) => (
+            <li key={grant.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-sky-200 bg-white p-3">
+              <div className="min-w-0">
+                <p className="break-all font-bold">{grant.email}</p>
+                <p className="text-sm text-slate-700">Desde {formatDate(grant.createdAt)}</p>
+              </div>
+              <button
+                className={REMOVE_BUTTON_CLASS}
+                type="button"
+                disabled={saving}
+                aria-label={`Retirar acesso de ${grant.email}`}
+                onClick={() => void handleRevoke(grant)}
+              >
+                Retirar acesso
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+/** Profiles other caregivers shared with this user. Keeps its state apart from the user's own profile. */
+function SharedProfiles({ active, openId, onOpenChange }) {
+  const [profiles, setProfiles] = useState([])
+  const [error, setError] = useState('')
+  const heading = useRef(null)
+  const returnFocus = useRef(false)
+
+  useEffect(() => {
+    if (!active || openId) return
+    let current = true
+    fetchSharedProfiles()
+      .then((shared) => {
+        if (!current) return
+        setProfiles(Array.isArray(shared) ? shared : [])
+      })
+      .catch(() => {
+        if (current) setError('Não foi possível carregar os perfis partilhados consigo.')
+      })
+    return () => {
+      current = false
+    }
+  }, [active, openId])
+
+  useEffect(() => () => onOpenChange(null), [])
+
+  useEffect(() => {
+    if (openId || !returnFocus.current) return
+    returnFocus.current = false
+    heading.current?.focus()
+  }, [openId])
+
+  function close(message = '') {
+    returnFocus.current = true
+    if (message) setProfiles((current) => current.filter((profile) => profile.id !== openId))
+    setError(message)
+    onOpenChange(null)
+  }
+
+  if (openId) return <SharedProfile key={openId} caregiverId={openId} onClose={close} />
+  if (!profiles.length && !error) return null
+
+  return (
+    <section className="mb-8 rounded-2xl border-2 border-sky-800 bg-sky-50 p-5" aria-labelledby="shared-profiles-title">
+      <h2 id="shared-profiles-title" className="text-2xl font-bold" ref={heading} tabIndex={-1}>
+        Perfis partilhados consigo
+      </h2>
+      {error ? <p className="mt-3 font-semibold text-red-950" role="alert">{error}</p> : null}
+      {profiles.length ? (
+        <>
+          <p className="mt-2 text-slate-800">Estas pessoas deram-lhe acesso para as ajudar com o perfil.</p>
+          <ul className="mt-3 space-y-2">
+            {profiles.map((profile) => (
+              <li key={profile.id}>
+                <button
+                  className={`w-full break-words text-left ${SECONDARY_BUTTON_CLASS}`}
+                  type="button"
+                  onClick={() => {
+                    setError('')
+                    onOpenChange(profile.id)
+                  }}
+                >
+                  Abrir o perfil de {profile.displayName}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+    </section>
+  )
+}
+
+const ACCESS_LOST = 'Já não tem acesso a este perfil. Fale com a pessoa se isto for um engano.'
+
+function SharedProfile({ caregiverId, onClose }) {
+  const [profile, setProfile] = useState(null)
+  const [loadError, setLoadError] = useState(false)
+  const [attempts, setAttempts] = useState(0)
+  const [recipient, setRecipient] = useState(null)
+  const [contact, setContact] = useState(null)
+  const [recipientFormVersion, setRecipientFormVersion] = useState(0)
+  const [contactFormVersion, setContactFormVersion] = useState(0)
+  const [feedback, setFeedback] = useState({})
+  const [saving, setSaving] = useState(false)
+  const mounted = useRef(true)
+  const heading = useRef(null)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    let current = true
+    setLoadError(false)
+    fetchSharedProfile(caregiverId)
+      .then((loaded) => {
+        if (current) setProfile(loaded)
+      })
+      .catch((requestError) => {
+        if (!current) return
+        if (requestError.status === 403) onClose(ACCESS_LOST)
+        else setLoadError(true)
+      })
+    return () => {
+      current = false
+    }
+  }, [caregiverId, attempts])
+
+  useEffect(() => {
+    if (profile?.id) heading.current?.focus()
+  }, [profile?.id])
+
+  async function save(area, action, success, failure = 'Não foi possível guardar. Tente novamente.') {
+    setSaving(true)
+    setFeedback({})
+    try {
+      await action()
+      if (mounted.current) setFeedback({ [area]: { success } })
+    } catch (requestError) {
+      // The panel may have been closed while the request was running.
+      if (!mounted.current) return
+      if (requestError.status === 403) {
+        onClose(ACCESS_LOST)
+        return
+      }
+      setFeedback({
+        [area]: { error: requestError.status === 400 ? 'Confirme os dados, por exemplo o número de telefone.' : failure }
+      })
+    } finally {
+      if (mounted.current) setSaving(false)
+    }
+  }
+
+  // New keys give each form a clean start after saving, editing or cancelling.
+  function editRecipient(next) {
+    setRecipient(next)
+    setRecipientFormVersion((current) => current + 1)
+  }
+
+  function editContact(next) {
+    setContact(next)
+    setContactFormVersion((current) => current + 1)
+  }
+
+  function replaceIn(list, item) {
+    setProfile((current) => ({
+      ...current,
+      [list]: current[list].some((existing) => existing.id === item.id)
+        ? current[list].map((existing) => existing.id === item.id ? item : existing)
+        : [...current[list], item]
+    }))
+  }
+
+  function removeFrom(list, id) {
+    setProfile((current) => ({ ...current, [list]: current[list].filter((item) => item.id !== id) }))
+  }
+
+  function handleProfileSave(event) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    void save('profile', async () => {
+      const updated = await updateCaregiverProfile(caregiverId, {
+        displayName: form.get('displayName').trim(),
+        phoneNumber: form.get('phoneNumber').trim(),
+        coarseLocation: form.get('coarseLocation').trim()
+      })
+      setProfile(updated)
+    }, 'Perfil guardado.')
+  }
+
+  function handleRecipientSave(event) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const request = { displayName: form.get('displayName').trim(), coarseAccessibilityTags: form.getAll('tags') }
+    void save('recipients', async () => {
+      replaceIn('recipients', recipient
+        ? await updateCareRecipient(caregiverId, recipient.id, request)
+        : await addCareRecipient(caregiverId, request))
+      editRecipient(null)
+    }, recipient ? 'Pessoa acompanhada atualizada.' : 'Pessoa acompanhada adicionada.')
+  }
+
+  function handleContactSave(event) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const request = {
+      displayName: form.get('displayName').trim(),
+      phoneNumber: form.get('phoneNumber').trim(),
+      relationship: form.get('relationship').trim()
+    }
+    void save('contacts', async () => {
+      replaceIn('emergencyContacts', contact
+        ? await updateEmergencyContact(caregiverId, contact.id, request)
+        : await addEmergencyContact(caregiverId, request))
+      editContact(null)
+    }, contact ? 'Contacto de emergência atualizado.' : 'Contacto de emergência adicionado.')
+  }
+
+  function handleRecipientRemove(item) {
+    if (!window.confirm(`Remover ${item.displayName} do perfil de ${profile.displayName}?`)) return
+    void save('recipients', async () => {
+      await removeCareRecipient(caregiverId, item.id)
+      removeFrom('recipients', item.id)
+      if (recipient?.id === item.id) editRecipient(null)
+    }, 'Pessoa acompanhada removida.', 'Não foi possível remover a pessoa acompanhada.')
+  }
+
+  function handleContactRemove(item) {
+    if (!window.confirm(`Remover ${item.displayName} dos contactos de ${profile.displayName}?`)) return
+    void save('contacts', async () => {
+      await removeEmergencyContact(caregiverId, item.id)
+      removeFrom('emergencyContacts', item.id)
+      if (contact?.id === item.id) editContact(null)
+    }, 'Contacto de emergência removido.', 'Não foi possível remover o contacto de emergência.')
+  }
+
+  const backButton = (
+    <button className={SECONDARY_BUTTON_CLASS} type="button" onClick={() => onClose()}>
+      Voltar à minha rede
+    </button>
+  )
+
+  if (!profile) {
+    return (
+      <section className="mb-8 rounded-2xl border-2 border-sky-800 bg-sky-50 p-5" aria-label="Perfil partilhado">
+        {loadError ? (
+          <p className="mb-4 font-semibold text-red-950" role="alert">Não foi possível abrir este perfil.</p>
+        ) : (
+          <p className="mb-4" role="status">A abrir o perfil...</p>
+        )}
+        <div className="flex flex-wrap gap-3">
+          {loadError ? (
+            <button className={SECONDARY_BUTTON_CLASS} type="button" onClick={() => setAttempts((current) => current + 1)}>
+              Tentar novamente
+            </button>
+          ) : null}
+          {backButton}
+        </div>
+      </section>
+    )
+  }
+
+  return (
+    <section className="mb-8 rounded-2xl border-4 border-sky-800 bg-sky-50 p-5" aria-labelledby="shared-profile-title">
+      <h2 id="shared-profile-title" className="break-words text-2xl font-bold" ref={heading} tabIndex={-1}>
+        Está a ver o perfil de {profile.displayName}
+      </h2>
+      <p className="mt-2 mb-4 text-slate-800">
+        O que alterar aqui muda o perfil desta pessoa, não o seu. Não introduza diagnósticos, notas médicas ou documentos.
+      </p>
+      {backButton}
+
+      <form className="mt-6 border-t-2 border-sky-200 pt-5" onSubmit={handleProfileSave} aria-labelledby="shared-details-title">
+        <h3 id="shared-details-title" className="text-xl font-bold">Dados do perfil</h3>
+        <div className="mt-3 grid gap-4 sm:grid-cols-2">
+          <label>
+            <span className="block font-semibold">Nome de apresentação</span>
+            <input className={FIELD_CLASS} name="displayName" defaultValue={profile.displayName} maxLength={120} required />
+          </label>
+          <label>
+            <span className="block font-semibold">Telefone de contacto</span>
+            <input className={FIELD_CLASS} name="phoneNumber" type="tel" defaultValue={profile.phoneNumber} maxLength={40} required />
+          </label>
+          <label>
+            <span className="block font-semibold">Zona aproximada</span>
+            <input className={FIELD_CLASS} name="coarseLocation" defaultValue={profile.coarseLocation} maxLength={120} required />
+            <span className="mt-1 block text-sm text-slate-700">Indique apenas bairro ou paróquia, não a morada.</span>
+          </label>
+        </div>
+        <button className={`mt-4 ${PRIMARY_BUTTON_CLASS}`} type="submit" disabled={saving}>Guardar perfil</button>
+        <Feedback value={feedback.profile} />
+      </form>
+
+      <div className="mt-6 border-t-2 border-sky-200 pt-5">
+        <h3 className="text-xl font-bold">Pessoas acompanhadas</h3>
+        {profile.recipients.length ? (
+          <ul className="mt-3 space-y-2">
+            {profile.recipients.map((item) => (
+              <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-sky-200 bg-white p-3">
+                <div className="min-w-0">
+                  <p className="break-words font-bold">{item.displayName}</p>
+                  <p className="text-sm text-slate-700">
+                    {item.coarseAccessibilityTags.length
+                      ? item.coarseAccessibilityTags.map((tag) => ACCESSIBILITY_TAG_LABELS[tag] ?? tag).join(', ')
+                      : 'Sem tags de acessibilidade'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button className={SECONDARY_BUTTON_CLASS} type="button" aria-label={`Editar ${item.displayName}`} onClick={() => editRecipient(item)}>
+                    Editar
+                  </button>
+                  <button className={REMOVE_BUTTON_CLASS} type="button" disabled={saving} aria-label={`Remover ${item.displayName}`} onClick={() => handleRecipientRemove(item)}>
+                    Remover
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="mt-2">Ainda não há pessoas acompanhadas neste perfil.</p>}
+        <form key={`recipient-${recipientFormVersion}`} className="mt-4" onSubmit={handleRecipientSave} aria-labelledby="shared-recipient-title">
+          <h4 id="shared-recipient-title" className="text-lg font-bold">
+            {recipient ? `Editar ${recipient.displayName}` : 'Adicionar pessoa acompanhada'}
+          </h4>
+          <label className="mt-2 block">
+            <span className="block font-semibold">Nome da pessoa</span>
+            <input className={FIELD_CLASS} name="displayName" defaultValue={recipient?.displayName ?? ''} maxLength={120} required />
+          </label>
+          <fieldset className="mt-3">
+            <legend className="font-semibold">Necessidades de acessibilidade</legend>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              {ACCESSIBILITY_TAGS.map(([tag, label]) => (
+                <label key={tag} className="flex min-h-12 items-center gap-3 rounded-xl border-2 border-slate-400 bg-white px-4 py-2">
+                  <input
+                    className="h-5 w-5 shrink-0"
+                    type="checkbox"
+                    name="tags"
+                    value={tag}
+                    defaultChecked={recipient?.coarseAccessibilityTags.includes(tag) ?? false}
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <div className="mt-4 flex flex-wrap gap-3">
+            <button className={PRIMARY_BUTTON_CLASS} type="submit" disabled={saving}>
+              {recipient ? 'Guardar pessoa' : 'Adicionar pessoa'}
+            </button>
+            {recipient ? (
+              <button className={SECONDARY_BUTTON_CLASS} type="button" onClick={() => editRecipient(null)}>Cancelar</button>
+            ) : null}
+          </div>
+        </form>
+        <Feedback value={feedback.recipients} />
+      </div>
+
+      <div className="mt-6 border-t-2 border-sky-200 pt-5">
+        <h3 className="text-xl font-bold">Contactos de emergência</h3>
+        {profile.emergencyContacts.length ? (
+          <ul className="mt-3 space-y-2">
+            {profile.emergencyContacts.map((item) => (
+              <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-sky-200 bg-white p-3">
+                <div className="min-w-0">
+                  <p className="break-words font-bold">{item.displayName}</p>
+                  <p className="break-words text-sm text-slate-700">
+                    {item.phoneNumber}{item.relationship ? ` · ${item.relationship}` : ''}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <a
+                    className="inline-flex min-h-12 items-center rounded-xl border-2 border-emerald-700 bg-white px-5 py-2 font-bold text-emerald-900"
+                    href={`tel:${item.phoneNumber}`}
+                    aria-label={`Ligar para ${item.displayName}`}
+                  >
+                    Ligar
+                  </a>
+                  <button className={SECONDARY_BUTTON_CLASS} type="button" aria-label={`Editar ${item.displayName}`} onClick={() => editContact(item)}>
+                    Editar
+                  </button>
+                  <button className={REMOVE_BUTTON_CLASS} type="button" disabled={saving} aria-label={`Remover ${item.displayName}`} onClick={() => handleContactRemove(item)}>
+                    Remover
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="mt-2">Ainda não há contactos de emergência neste perfil.</p>}
+        <form key={`contact-${contactFormVersion}`} className="mt-4" onSubmit={handleContactSave} aria-labelledby="shared-contact-title">
+          <h4 id="shared-contact-title" className="text-lg font-bold">
+            {contact ? `Editar ${contact.displayName}` : 'Adicionar contacto de emergência'}
+          </h4>
+          <div className="mt-2 grid gap-4 sm:grid-cols-2">
+            <label>
+              <span className="block font-semibold">Nome do contacto</span>
+              <input className={FIELD_CLASS} name="displayName" defaultValue={contact?.displayName ?? ''} maxLength={120} required />
+            </label>
+            <label>
+              <span className="block font-semibold">Telefone do contacto</span>
+              <input className={FIELD_CLASS} name="phoneNumber" type="tel" defaultValue={contact?.phoneNumber ?? ''} maxLength={40} required />
+            </label>
+            <label className="sm:col-span-2">
+              <span className="block font-semibold">Relação (opcional)</span>
+              <input className={FIELD_CLASS} name="relationship" defaultValue={contact?.relationship ?? ''} placeholder="Ex.: Filha, vizinho" maxLength={60} />
+            </label>
+          </div>
+          <div className="mt-4 flex flex-wrap gap-3">
+            <button className={PRIMARY_BUTTON_CLASS} type="submit" disabled={saving}>
+              {contact ? 'Guardar contacto' : 'Adicionar contacto'}
+            </button>
+            {contact ? (
+              <button className={SECONDARY_BUTTON_CLASS} type="button" onClick={() => editContact(null)}>Cancelar</button>
+            ) : null}
+          </div>
+        </form>
+        <Feedback value={feedback.contacts} />
+      </div>
+    </section>
+  )
+}
+
 export default function App() {
   const [authUser, setAuthUser] = useState(null)
   const [activeView, setActiveView] = useState(() => viewFromHash(window.location.hash))
@@ -511,6 +1071,7 @@ export default function App() {
   const [profileError, setProfileError] = useState('')
   const [profileSuccess, setProfileSuccess] = useState('')
   const [profileLoading, setProfileLoading] = useState(false)
+  const [openSharedProfileId, setOpenSharedProfileId] = useState(null)
   const [recipientName, setRecipientName] = useState('')
   const [recipientTags, setRecipientTags] = useState([])
   const [editingRecipientId, setEditingRecipientId] = useState(null)
@@ -1781,6 +2342,13 @@ export default function App() {
           title="A minha rede de apoio"
           description="Mantenha o seu perfil, os contactos de confiança e os pedidos de apoio num só lugar."
         />
+        <SharedProfiles
+          active={activeView === 'network'}
+          openId={openSharedProfileId}
+          onOpenChange={setOpenSharedProfileId}
+        />
+        {/* Hidden, not removed, while a shared profile is open, so unsaved text here is kept. */}
+        <div hidden={openSharedProfileId !== null}>
         <section className="mb-8 rounded-2xl border-2 border-emerald-800 bg-emerald-50 p-5" aria-labelledby="profile-title">
           <h2 id="profile-title" className="text-2xl font-bold">Perfil do cuidador</h2>
           <p className="mt-2 text-slate-800">
@@ -2126,6 +2694,8 @@ export default function App() {
             </form>
           ) : null}
         </section>
+        {careProfile ? <FamilyAccess key={careProfile.id} caregiverId={careProfile.id} ownEmail={authUser.email} /> : null}
+        </div>
         </>
       ) : (
         <AccessPrompt name="network" title="A minha rede de apoio" />
