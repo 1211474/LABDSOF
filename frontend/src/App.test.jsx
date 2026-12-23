@@ -873,6 +873,205 @@ describe('App', () => {
     expect(submitted.accessibilityTags).toEqual(['wheelchair_accessible', 'hearing_assistance'])
   })
 
+  describe('family access to a care profile', () => {
+    const grant = { id: 'grant-1', email: 'rita@example.com', createdAt: '2026-12-20T10:30:00Z' }
+    const shared = {
+      id: 'caregiver-2',
+      displayName: 'Armando',
+      phoneNumber: '+351930000001',
+      coarseLocation: 'Campanhã',
+      recipients: [{ id: 'recipient-2', displayName: 'Dona Rosa', coarseAccessibilityTags: ['hearing_assistance'] }],
+      emergencyContacts: [{ id: 'contact-2', displayName: 'Luís', phoneNumber: '+351930000002', relationship: null }]
+    }
+    const ok = (body) => ({ ok: true, status: 200, json: async () => body })
+    const fail = (status) => ({ ok: false, status, json: async () => ({}) })
+
+    // handlers: { 'METHOD path': (body) => response }, checked before the defaults.
+    async function openNetwork(handlers = {}, profile = dashboardProfile) {
+      const calls = []
+      global.fetch = vi.fn((url, options = {}) => {
+        const method = options.method ?? 'GET'
+        const key = `${method} ${url.replace('/api/v1/caregivers', '')}`
+        const body = options.body ? JSON.parse(options.body) : undefined
+        calls.push({ key, body })
+        if (handlers[key]) return Promise.resolve(handlers[key](body))
+        if (url === '/api/v1/auth/login') return Promise.resolve(ok({ token: 't', role: 'CAREGIVER', permissions: [] }))
+        if (key === 'GET /me') return Promise.resolve(profile ? ok(profile) : fail(404))
+        if (url.endsWith('/access-grants') || key === 'GET /shared-with-me' || url === '/api/v1/support-requests') {
+          return Promise.resolve(ok([]))
+        }
+        return Promise.resolve(ok(services))
+      })
+      render(<App />)
+      await openLoginPage()
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@example.com' } })
+      fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+      await screen.findByRole('heading', { name: 'Do que precisa agora?' })
+      await openNetworkPage()
+      return calls
+    }
+
+    async function openShared(handlers = {}, profile) {
+      const calls = await openNetwork({
+        'GET /shared-with-me': () => ok([{ id: shared.id, displayName: shared.displayName }]),
+        'GET /caregiver-2': () => ok(shared),
+        ...handlers
+      }, profile)
+      fireEvent.click(await screen.findByRole('button', { name: 'Abrir o perfil de Armando' }))
+      const panel = await screen.findByRole('region', { name: 'Está a ver o perfil de Armando' })
+      return { calls, panel, view: within(panel) }
+    }
+
+    function fillGrant(view, email) {
+      fireEvent.change(view.getByLabelText('Email do familiar'), { target: { value: email } })
+      fireEvent.click(view.getByRole('checkbox', { name: /Autorizo esta pessoa/ }))
+      fireEvent.click(view.getByRole('button', { name: 'Dar acesso' }))
+    }
+
+    it('lets the caregiver grant and revoke access', async () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      const calls = await openNetwork({
+        'POST /caregiver-1/access-grants': () => ok(grant),
+        'DELETE /caregiver-1/access-grants/grant-1': () => ({ ok: true, status: 204, json: async () => { throw new Error() } })
+      })
+      const view = within(await screen.findByRole('region', { name: 'Acesso de familiares' }))
+      expect(await view.findByText('Só você tem acesso ao seu perfil.')).toBeInTheDocument()
+      expect(view.getByRole('checkbox', { name: /Autorizo esta pessoa/ })).toBeRequired()
+
+      fillGrant(view, ' Rita@Example.com ')
+      expect(await view.findByRole('status')).toHaveTextContent('rita@example.com já pode ver e alterar o seu perfil')
+      expect(calls.find((call) => call.key.startsWith('POST /caregiver-1')).body).toEqual({ email: 'rita@example.com' })
+      expect(view.getByLabelText('Email do familiar')).toHaveValue('')
+      expect(view.getByRole('checkbox', { name: /Autorizo esta pessoa/ })).not.toBeChecked()
+
+      fireEvent.click(view.getByRole('button', { name: 'Retirar acesso de rita@example.com' }))
+      expect(await view.findByText('Só você tem acesso ao seu perfil.')).toBeInTheDocument()
+      expect(view.getByRole('status')).toHaveTextContent('rita@example.com já não tem acesso')
+    })
+
+    it('explains why access was not given', async () => {
+      let status = 409
+      const calls = await openNetwork({ 'POST /caregiver-1/access-grants': () => fail(status) })
+      const view = within(await screen.findByRole('region', { name: 'Acesso de familiares' }))
+
+      fillGrant(view, 'ANA@example.com')
+      expect(await view.findByRole('alert')).toHaveTextContent('Este é o seu email.')
+      expect(calls.some((call) => call.key.startsWith('POST /caregiver-1'))).toBe(false)
+
+      fireEvent.change(view.getByLabelText('Email do familiar'), { target: { value: 'rita@example.com' } })
+      for (const [code, message] of [[409, 'já tem acesso'], [400, 'Confirme o email.'], [500, 'Tente novamente.']]) {
+        status = code
+        fireEvent.click(view.getByRole('button', { name: 'Dar acesso' }))
+        await waitFor(() => expect(view.getByRole('alert')).toHaveTextContent(message))
+      }
+      expect(view.getByLabelText('Email do familiar')).toHaveValue('rita@example.com')
+    })
+
+    it('does not offer access management before there is a profile to share', async () => {
+      await openNetwork({}, null)
+      expect(screen.queryByRole('region', { name: 'Acesso de familiares' })).not.toBeInTheDocument()
+    })
+
+    it('opens a shared profile without a profile of their own, and without access or support request tools', async () => {
+      const { view, calls } = await openShared({}, null)
+
+      expect(view.getByText('Dona Rosa')).toBeInTheDocument()
+      expect(view.getByText('Apoio auditivo', { selector: 'p' })).toBeInTheDocument()
+      expect(view.getByRole('link', { name: 'Ligar para Luís' })).toHaveAttribute('href', 'tel:+351930000002')
+      expect(view.queryByText(/Dar acesso|Pedir apoio/)).not.toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'Perfil do cuidador' })).not.toBeInTheDocument()
+      expect(calls.some((call) => call.key.includes('caregiver-2/access-grants'))).toBe(false)
+    })
+
+    it('edits the shared profile and keeps the user own profile and unsaved text apart', async () => {
+      const { view, calls } = await openShared({
+        'PATCH /caregiver-2': (body) => ok({ ...shared, ...body }),
+        'PATCH /caregiver-2/recipients/recipient-2': (body) => ok({ id: 'recipient-2', ...body }),
+        'POST /caregiver-2/emergency-contacts': (body) => ok({ id: 'contact-3', ...body })
+      })
+
+      fireEvent.change(view.getByLabelText(/Zona aproximada/), { target: { value: 'Paranhos' } })
+      fireEvent.click(view.getByRole('button', { name: 'Guardar perfil' }))
+      expect(await view.findByText('Perfil guardado.')).toBeInTheDocument()
+
+      fireEvent.change(view.getByLabelText('Nome do contacto'), { target: { value: 'Marta' } })
+      fireEvent.click(view.getByRole('button', { name: 'Editar Dona Rosa' }))
+      expect(view.getByRole('checkbox', { name: 'Apoio auditivo' })).toBeChecked()
+      fireEvent.click(view.getByRole('checkbox', { name: 'Apoio visual' }))
+      fireEvent.click(view.getByRole('button', { name: 'Guardar pessoa' }))
+      expect(await view.findByText('Pessoa acompanhada atualizada.')).toBeInTheDocument()
+      expect(calls.find((call) => call.key === 'PATCH /caregiver-2/recipients/recipient-2').body)
+        .toEqual({ displayName: 'Dona Rosa', coarseAccessibilityTags: ['hearing_assistance', 'visual_assistance'] })
+
+      // Saving one form does not lose what was being written in another.
+      expect(view.getByLabelText('Nome do contacto')).toHaveValue('Marta')
+      fireEvent.change(view.getByLabelText('Telefone do contacto'), { target: { value: '+351930000003' } })
+      fireEvent.click(view.getByRole('button', { name: 'Adicionar contacto' }))
+      expect(await view.findByRole('link', { name: 'Ligar para Marta' })).toBeInTheDocument()
+
+      fireEvent.click(view.getByRole('button', { name: 'Voltar à minha rede' }))
+      const own = within(await screen.findByRole('region', { name: 'Perfil do cuidador' }))
+      expect(own.getAllByLabelText(/Zona aproximada/)[0]).toHaveValue('Boavista')
+      expect(own.queryByText('Marta')).not.toBeInTheDocument()
+      expect(calls.some((call) => /^(PATCH|POST|DELETE) \/caregiver-1/.test(call.key))).toBe(false)
+    })
+
+    it('keeps unsaved text in the own profile while a shared one is open', async () => {
+      await openNetwork({
+        'GET /shared-with-me': () => ok([{ id: shared.id, displayName: shared.displayName }]),
+        'GET /caregiver-2': () => ok(shared)
+      })
+      fireEvent.change(screen.getByLabelText('Nome de apresentação'), { target: { value: 'Ana por guardar' } })
+      fireEvent.click(await screen.findByRole('button', { name: 'Abrir o perfil de Armando' }))
+      await screen.findByRole('region', { name: 'Está a ver o perfil de Armando' })
+      fireEvent.click(screen.getByRole('button', { name: 'Voltar à minha rede' }))
+      expect(await screen.findByLabelText('Nome de apresentação')).toHaveValue('Ana por guardar')
+    })
+
+    it('closes the profile and says so when access was revoked meanwhile', async () => {
+      const { view } = await openShared({
+        'PATCH /caregiver-2': () => fail(403),
+        'GET /shared-with-me': vi.fn()
+          .mockReturnValueOnce(ok([{ id: shared.id, displayName: shared.displayName }]))
+          .mockReturnValue(ok([]))
+      })
+      fireEvent.click(view.getByRole('button', { name: 'Guardar perfil' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Já não tem acesso a este perfil.')
+      expect(screen.queryByRole('region', { name: /Está a ver o perfil/ })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Abrir o perfil de Armando' })).not.toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Perfil do cuidador' })).toBeInTheDocument()
+    })
+
+    it('ignores a profile that arrives after it was closed', async () => {
+      let finish
+      await openNetwork({
+        'GET /shared-with-me': () => ok([{ id: shared.id, displayName: shared.displayName }]),
+        'GET /caregiver-2': () => new Promise((resolve) => { finish = () => resolve(ok(shared)) })
+      })
+      fireEvent.click(await screen.findByRole('button', { name: 'Abrir o perfil de Armando' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Voltar à minha rede' }))
+      await act(async () => finish())
+
+      expect(screen.queryByRole('region', { name: /Está a ver o perfil/ })).not.toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Perfil do cuidador' })).toBeInTheDocument()
+    })
+
+    it('does not leave a shared profile open for the next user', async () => {
+      await openShared()
+      fireEvent.click(screen.getByRole('button', { name: 'Terminar sessão' }))
+      expect(screen.queryByText('Dona Rosa')).not.toBeInTheDocument()
+
+      fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } })
+      fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+      await screen.findByRole('heading', { name: 'Do que precisa agora?' })
+      await openNetworkPage()
+      expect(screen.queryByText('Dona Rosa')).not.toBeInTheDocument()
+    })
+  })
+
   it('clears the caregiver zone from the public search on logout', async () => {
     await openDashboard({ profile: dashboardProfile })
     await screen.findByRole('link', { name: 'Ligar para João' })

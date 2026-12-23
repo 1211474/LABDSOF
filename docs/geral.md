@@ -1140,6 +1140,30 @@ When it is displayed,
 Then it must not expose secrets or unnecessary sensitive user information.
 ```
 
+### US26: Grant a family member access to a care profile
+
+> Proposed with the implementation, as the story had no acceptance criteria. To be confirmed by the team.
+
+```gherkin
+Given an authenticated caregiver with a care profile,
+When they grant access using the email of a family member's account,
+Then the access must be listed in the caregiver's profile,
+And that family member must be able to open the profile.
+
+Given a family member with access to a care profile,
+When they open it,
+Then they can view and edit the profile, the care recipients and the emergency contacts,
+But they cannot grant or revoke access, nor see or create support requests.
+
+Given an authenticated user without access to a care profile,
+When they request or change it,
+Then the backend must reject the operation as unauthorized.
+
+Given a caregiver revokes a family member's access,
+When that person makes the next request for the profile,
+Then the backend must reject it.
+```
+
 # Release Plan
 The release plan follows the story map. **Allocation of stories to the actual sprints is still to be agreed by the team** (it depends on estimates and on the assignment's sprint requirements). The team consists of 4 members (Manuel Sá - PM/DEV, Carlos Lopes - SM/DEV, Filipe Magalhães - BA/DEV, Guilherme Rodrigues - QA/DEV).
 

@@ -197,7 +197,9 @@ export async function removeCareRecipient(caregiverId, recipientId) {
   })
   if (!response.ok) {
     const body = await response.json().catch(() => ({}))
-    throw new Error(body.detail || 'Não foi possível remover a pessoa acompanhada.')
+    const error = new Error(body.detail || 'Não foi possível remover a pessoa acompanhada.')
+    error.status = response.status
+    throw error
   }
 }
 
@@ -222,8 +224,36 @@ export async function removeEmergencyContact(caregiverId, contactId) {
   })
   if (!response.ok) {
     const body = await response.json().catch(() => ({}))
-    throw new Error(body.detail || 'Não foi possível remover o contacto de emergência.')
+    const error = new Error(body.detail || 'Não foi possível remover o contacto de emergência.')
+    error.status = response.status
+    throw error
   }
+}
+
+// Access of family members to a care profile. Callers explain errors by their status.
+export function fetchAccessGrants(caregiverId) {
+  return profileRequest(apiUrl(`/api/v1/caregivers/${caregiverId}/access-grants`))
+}
+
+export function grantProfileAccess(caregiverId, email) {
+  return profileRequest(apiUrl(`/api/v1/caregivers/${caregiverId}/access-grants`), {
+    method: 'POST',
+    body: JSON.stringify({ email })
+  })
+}
+
+export function revokeProfileAccess(caregiverId, grantId) {
+  return profileRequest(apiUrl(`/api/v1/caregivers/${caregiverId}/access-grants/${grantId}`), {
+    method: 'DELETE'
+  })
+}
+
+export function fetchSharedProfiles() {
+  return profileRequest(apiUrl('/api/v1/caregivers/shared-with-me'))
+}
+
+export function fetchSharedProfile(caregiverId) {
+  return profileRequest(apiUrl(`/api/v1/caregivers/${caregiverId}`))
 }
 
 export async function createSupportRequest(request) {

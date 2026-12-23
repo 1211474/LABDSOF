@@ -5,7 +5,13 @@ import {
   createSupportRequest,
   fetchAdminOrganisations,
   fetchSupportRequests,
+  fetchAccessGrants,
   fetchAdminProviders,
+  fetchSharedProfile,
+  fetchSharedProfiles,
+  grantProfileAccess,
+  removeCareRecipient,
+  revokeProfileAccess,
   setOrganisationVerification,
   updateOrganisationDetails
 } from './api'
@@ -183,6 +189,42 @@ describe('fetchAdminOrganisations', () => {
       '/api/v1/admin/organisations',
       { headers: { Authorization: 'Bearer admin-token' } }
     )
+  })
+})
+
+describe('family access to a care profile', () => {
+  afterEach(() => {
+    window.localStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  it('calls each endpoint as the signed-in user', async () => {
+    window.localStorage.setItem('carebnb.token', 'caregiver-token')
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => [] })
+
+    await fetchAccessGrants('c1')
+    await grantProfileAccess('c1', 'rita@example.com')
+    await revokeProfileAccess('c1', 'g1')
+    await fetchSharedProfiles()
+    await fetchSharedProfile('c1')
+
+    expect(global.fetch.mock.calls.map(([url, options]) => [options.method ?? 'GET', url, options.body])).toEqual([
+      ['GET', '/api/v1/caregivers/c1/access-grants', undefined],
+      ['POST', '/api/v1/caregivers/c1/access-grants', '{"email":"rita@example.com"}'],
+      ['DELETE', '/api/v1/caregivers/c1/access-grants/g1', undefined],
+      ['GET', '/api/v1/caregivers/shared-with-me', undefined],
+      ['GET', '/api/v1/caregivers/c1', undefined]
+    ])
+    expect(global.fetch.mock.calls.every(([, options]) => (
+      options.headers.Authorization === 'Bearer caregiver-token'
+    ))).toBe(true)
+  })
+
+  it('reports the status, also on removals, so revoked access can be recognised', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 403, json: async () => ({}) })
+
+    await expect(fetchSharedProfile('c1')).rejects.toMatchObject({ status: 403 })
+    await expect(removeCareRecipient('c1', 'r1')).rejects.toMatchObject({ status: 403 })
   })
 })
 

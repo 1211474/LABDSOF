@@ -199,6 +199,31 @@ selected contact belongs to the authenticated caregiver and creates the request 
 notification outbox entry in the same transaction. The confirmation distinguishes a created
 request from a pending or delivered notification. Do not enter medical details or an exact address.
 
+## Give a family member access to a care profile (US26)
+
+In **A minha rede**, a caregiver can let a family member help with their profile. The family member
+signs in with their own caregiver account and opens it from **Perfis partilhados consigo**; they do
+not need a care profile themselves.
+
+| The family member can | Only the caregiver can |
+| --- | --- |
+| View and edit the profile, care recipients and emergency contacts | Grant and revoke access |
+| | See and create support requests |
+
+```bash
+curl -X POST "http://localhost:8080/api/v1/caregivers/$CAREGIVER_ID/access-grants" \
+  -H "Authorization: Bearer $CAREGIVER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"email":"family@example.com"}'
+```
+
+- `GET` and `DELETE /api/v1/caregivers/{id}/access-grants[/{grantId}]` list and revoke access.
+  Access is checked on every request, so revoking takes effect immediately.
+- `GET /api/v1/caregivers/shared-with-me` lists the profiles shared with the signed-in user, and
+  `GET /api/v1/caregivers/{id}` opens one.
+- The response is the same whether or not an account with that email exists. The caregiver's own email
+  returns `400` and a repeated one `409`.
+
 ## Verify provider organisations (US15)
 
 Only a `PLATFORM_ADMIN` can change an organisation's verification status. To create the initial
