@@ -54,7 +54,7 @@ class ServiceAuditRecorderTest {
     @Test
     void recordsOneEntryPerChangedFieldWithTheSameActorAndTimestamp() {
         List<ServiceAuditEntry> entries = record(() -> {
-            service.updateStatus(ServiceStatus.CLOSED, "10:00 - 16:00", null);
+            service.updateStatus(ServiceStatus.CLOSED, "10:00 - 16:00", null, null);
             service.updateAccessibilityTags(
                     Set.of(AccessibilityTag.WHEELCHAIR_ACCESSIBLE, AccessibilityTag.HEARING_ASSISTANCE));
         });
@@ -104,7 +104,7 @@ class ServiceAuditRecorderTest {
     }
 
     private void notice(String notice) {
-        service.updateStatus(service.getCurrentStatus(), service.getOperatingHours(), notice);
+        service.updateStatus(service.getCurrentStatus(), service.getOperatingHours(), notice, null);
     }
 
     private List<ServiceAuditEntry> record(Runnable change) {

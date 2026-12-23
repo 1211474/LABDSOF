@@ -964,10 +964,84 @@ describe('App', () => {
 
     expect(await screen.findByRole('checkbox', { name: 'Acesso para cadeira de rodas' })).toBeChecked()
     fireEvent.click(screen.getByRole('checkbox', { name: 'Apoio auditivo' }))
+    fireEvent.change(screen.getByLabelText('Informação válida até'), { target: { value: '2999-01-01T10:00' } })
     fireEvent.click(screen.getByRole('button', { name: 'Guardar estado oficial' }))
 
     expect(await screen.findByText(/estado oficial guardado/)).toBeInTheDocument()
     expect(submitted.accessibilityTags).toEqual(['wheelchair_accessible', 'hearing_assistance'])
+  })
+
+  describe('validity period of a provider update', () => {
+    async function openProviderForm(service, saveResponse) {
+      const saves = []
+      global.fetch = vi.fn((url, options = {}) => {
+        if (url === '/api/v1/auth/login') {
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({ token: 'provider-token', role: 'PROVIDER', permissions: [] })
+          })
+        }
+        if (url.endsWith('/provider-status')) {
+          saves.push(JSON.parse(options.body))
+          return Promise.resolve(saveResponse(saves.at(-1)))
+        }
+        return Promise.resolve({ ok: true, json: async () => [service] })
+      })
+      render(<App />)
+      await openLoginPage()
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'sofia@example.com' } })
+      fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+      return { saves, input: await screen.findByLabelText('Informação válida até') }
+    }
+
+    it('starts with the current period and sends the chosen one in UTC', async () => {
+      const { saves, input } = await openProviderForm(
+        { ...services[0], validUntil: new Date('2998-05-04T09:30').toISOString(), expired: false },
+        (update) => ({ ok: true, json: async () => ({ ...services[0], ...update }) })
+      )
+      expect(input).toBeRequired()
+      expect(input).toHaveValue('2998-05-04T09:30')
+
+      fireEvent.change(input, { target: { value: '2999-01-01T10:00' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar estado oficial' }))
+
+      expect(await screen.findByText(/estado oficial guardado/)).toBeInTheDocument()
+      expect(saves).toHaveLength(1)
+      expect(saves[0].validUntil).toBe(new Date('2999-01-01T10:00').toISOString())
+    })
+
+    it('leaves an expired period empty and does not send a missing or past one', async () => {
+      const { saves, input } = await openProviderForm(
+        { ...services[0], validUntil: '2020-01-01T00:00:00Z', expired: true },
+        () => ({ ok: true, json: async () => services[0] })
+      )
+      expect(input).toHaveValue('')
+
+      // Submitting the form directly skips the browser's own validation.
+      for (const value of ['', '2020-01-01T10:00']) {
+        fireEvent.change(input, { target: { value } })
+        fireEvent.submit(input.form)
+        expect(await screen.findByRole('alert'))
+          .toHaveTextContent('Indique uma data e hora futuras até quando esta informação é válida.')
+      }
+      expect(saves).toHaveLength(0)
+    })
+
+    it('shows why the server rejected the update and keeps what the provider wrote', async () => {
+      const { input } = await openProviderForm(services[0], () => ({
+        ok: false,
+        json: async () => ({ detail: 'A data de validade tem de ser no futuro.' })
+      }))
+      fireEvent.change(screen.getByLabelText('Aviso oficial'), { target: { value: 'Obras até sexta' } })
+      fireEvent.change(input, { target: { value: '2999-01-01T10:00' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar estado oficial' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('A data de validade tem de ser no futuro.')
+      expect(screen.getByLabelText('Aviso oficial')).toHaveValue('Obras até sexta')
+      expect(input).toHaveValue('2999-01-01T10:00')
+      expect(screen.getByRole('button', { name: 'Guardar estado oficial' })).toBeEnabled()
+    })
   })
 
   it('clears the caregiver zone from the public search on logout', async () => {

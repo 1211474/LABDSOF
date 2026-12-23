@@ -18,6 +18,8 @@ import pt.isep.careplatform.repository.SupportServiceRepository;
 import pt.isep.careplatform.repository.UserRepository;
 import pt.isep.careplatform.service.ProviderServiceStatusService;
 
+import java.time.Instant;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -48,7 +50,8 @@ class ServiceAuditAtomicityIntegrationTest {
 
         assertThrows(IllegalStateException.class, () -> providerServiceStatusService.updateStatus(
                 service.getId(), "provider@example.com",
-                new ServiceStatusUpdateRequest(ServiceStatus.CLOSED, "10:00 - 16:00", "Closed", null)));
+                new ServiceStatusUpdateRequest(ServiceStatus.CLOSED, "10:00 - 16:00", "Closed", null,
+                        Instant.now().plusSeconds(3600))));
 
         SupportService stored = supportServiceRepository.findById(service.getId()).orElseThrow();
         assertEquals(ServiceStatus.OPEN, stored.getCurrentStatus());

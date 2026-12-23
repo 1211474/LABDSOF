@@ -127,14 +127,30 @@ availability, so every result still asks the caregiver to confirm by phone.
 
 ### Expired information (US20)
 
-Service information is valid for a fixed period after its last update. Service responses include
+Service information is valid until the date its provider set (US23) or, when the provider has not set
+one, for a default period after its last update. Service responses include
 `validUntil` and `expired`. While `expired` is `true`, the search results, the service detail and the
-assistant warn that the information may be outdated and mark its status as "por confirmar". A
-provider update starts a new period.
+assistant warn that the information may be outdated and mark its status as "por confirmar".
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `SERVICE_INFO_VALIDITY` | `30d` | Validity period after the last update (e.g. `12h`, `30d`). |
+| `SERVICE_INFO_VALIDITY` | `30d` | Default validity period after the last update, for information without a provider-set date (e.g. `12h`, `30d`). |
+
+### Set the validity period of an update (US23)
+
+Every provider update must say until when the information is valid. The provider form has a required
+"Informação válida até" field, sent as `validUntil` (ISO 8601):
+
+```bash
+curl -X PATCH "http://localhost:8080/api/v1/services/$SERVICE_ID/provider-status" \
+  -H "Authorization: Bearer $PROVIDER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"status":"OPEN","validUntil":"2027-06-30T18:00:00Z"}'
+```
+
+A missing, malformed or past `validUntil` returns `400` with the reason in `detail`, and nothing is
+saved. A service of another organisation returns `403`. When the period ends, the information is
+shown as expired without any further action.
 
 ## Plain-language service navigation (US06)
 

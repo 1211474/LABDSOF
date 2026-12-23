@@ -47,6 +47,8 @@ public class ServiceAuditRecorder {
                     .map(tag -> tag.name().toLowerCase(Locale.ROOT))
                     .sorted()
                     .collect(Collectors.joining(",")));
+            put(values, ServiceAuditField.VALID_UNTIL,
+                    service.getValidUntil() == null ? null : service.getValidUntil().toString());
             return new Snapshot(values);
         }
 

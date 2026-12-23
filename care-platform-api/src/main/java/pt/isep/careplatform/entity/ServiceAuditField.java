@@ -5,7 +5,8 @@ public enum ServiceAuditField {
     OPERATING_HOURS(true),
     /** Longer free text: the audit records that it changed, never what it said. */
     OFFICIAL_NOTICE(false),
-    ACCESSIBILITY_TAGS(true);
+    ACCESSIBILITY_TAGS(true),
+    VALID_UNTIL(true);
 
     private final boolean valueRecorded;
 

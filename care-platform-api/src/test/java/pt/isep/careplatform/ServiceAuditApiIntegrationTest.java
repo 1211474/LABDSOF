@@ -83,12 +83,14 @@ class ServiceAuditApiIntegrationTest {
 
     @Test
     void platformAdminSeesProviderChangesNewestFirst() throws Exception {
-        update(service, "{\"status\":\"CLOSED\",\"officialNotice\":\"Private wording\"}").andExpect(status().isOk());
-        update(service, "{\"status\":\"CLOSED\",\"officialNotice\":\"\"}").andExpect(status().isOk());
+        update(service, "{\"validUntil\":\"2999-01-01T00:00:00Z\",\"status\":\"CLOSED\",\"officialNotice\":\"Private wording\"}").andExpect(status().isOk());
+        update(service, "{\"validUntil\":\"2999-01-01T00:00:00Z\",\"status\":\"CLOSED\",\"officialNotice\":\"\"}").andExpect(status().isOk());
 
         history("admin@example.com", service.getId())
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$.length()").value(4))
+                .andExpect(jsonPath("$[3].field").value("VALID_UNTIL"))
+                .andExpect(jsonPath("$[3].newValue").value("2999-01-01T00:00:00Z"))
                 .andExpect(jsonPath("$[0].action").value("REMOVE"))
                 .andExpect(jsonPath("$[0].field").value("OFFICIAL_NOTICE"))
                 .andExpect(jsonPath("$[1].action").value("UPDATE"))
@@ -104,7 +106,7 @@ class ServiceAuditApiIntegrationTest {
 
     @Test
     void auditResponseExposesNoCredentialsEmailOrNoticeText() throws Exception {
-        update(service, "{\"status\":\"CLOSED\",\"officialNotice\":\"Private wording\"}").andExpect(status().isOk());
+        update(service, "{\"validUntil\":\"2999-01-01T00:00:00Z\",\"status\":\"CLOSED\",\"officialNotice\":\"Private wording\"}").andExpect(status().isOk());
 
         history("admin@example.com", service.getId())
                 .andExpect(status().isOk())
@@ -125,9 +127,9 @@ class ServiceAuditApiIntegrationTest {
 
     @Test
     void rejectedUpdatesLeaveNoAuditEntry() throws Exception {
-        update(otherService, "{\"status\":\"CLOSED\"}").andExpect(status().isForbidden());
+        update(otherService, "{\"validUntil\":\"2999-01-01T00:00:00Z\",\"status\":\"CLOSED\"}").andExpect(status().isForbidden());
         update(service, "{\"operatingHours\":\"10:00\"}").andExpect(status().isBadRequest());
-        update(service, "{\"status\":\"CLOSED\",\"accessibilityTags\":[\"diagnosis\"]}")
+        update(service, "{\"validUntil\":\"2999-01-01T00:00:00Z\",\"status\":\"CLOSED\",\"accessibilityTags\":[\"diagnosis\"]}")
                 .andExpect(status().isBadRequest());
 
         assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM service_audit_entries", Integer.class));
@@ -145,12 +147,12 @@ class ServiceAuditApiIntegrationTest {
 
     @Test
     void historyOutlivesTheService() throws Exception {
-        update(service, "{\"status\":\"CLOSED\"}").andExpect(status().isOk());
+        update(service, "{\"validUntil\":\"2999-01-01T00:00:00Z\",\"status\":\"CLOSED\"}").andExpect(status().isOk());
         supportServiceRepository.deleteById(service.getId());
 
         history("admin@example.com", service.getId())
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1));
+                .andExpect(jsonPath("$.length()").value(2));
     }
 
     @Test
