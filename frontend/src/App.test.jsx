@@ -657,6 +657,23 @@ describe('App', () => {
     expect(screen.queryByText('Pedido criado')).not.toBeInTheDocument()
   })
 
+  it('removes a contact after a warning and refreshes the request statuses', async () => {
+    await openDashboard({ profile: dashboardProfile })
+    await screen.findByRole('link', { name: 'Ligar para João' })
+    const requestLoads = () => global.fetch.mock.calls
+      .filter(([url, options]) => url === '/api/v1/support-requests' && !options?.method).length
+    const before = requestLoads()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+
+    fireEvent.click(within(screen.getByText('João', { selector: 'p' }).closest('li'))
+      .getByRole('button', { name: 'Remover', hidden: true }))
+
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Ligar para João' })).not.toBeInTheDocument())
+    expect(confirm.mock.calls[0][0]).toContain('ainda não lhe foram enviados são cancelados')
+    await waitFor(() => expect(requestLoads()).toBe(before + 1))
+    confirm.mockRestore()
+  })
+
   it('offers all zones and emergency contacts when a shortcut finds nothing', async () => {
     await openDashboard({
       profile: dashboardProfile,

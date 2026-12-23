@@ -358,6 +358,10 @@ exhausted, the request is marked `NOTIFICATION_FAILED` and the API explicitly su
 `PERMANENTLY_FAILED` notification status and last error. Messages contain only coarse, non-sensitive
 task details; destination and message content are never logged.
 
+When a caregiver removes an emergency contact, the requests sent to it stay in the history without
+the contact (`recipientContactId` is `null`), and its phone number is erased from the outbox. A
+notification that was not sent yet is cancelled and shown as `PERMANENTLY_FAILED`.
+
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `NOTIFICATION_WORKER_ENABLED` | `true` | Enables the polling worker. |

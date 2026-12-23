@@ -1,6 +1,9 @@
 package pt.isep.careplatform.repository;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
 import pt.isep.careplatform.entity.NotificationOutbox;
 import pt.isep.careplatform.entity.OutboxStatus;
 
@@ -11,7 +14,18 @@ import java.util.UUID;
 
 public interface NotificationOutboxRepository extends JpaRepository<NotificationOutbox, UUID> {
 
+    /** Locked until delivery is recorded, so that a contact cannot be removed halfway through it. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     List<NotificationOutbox> findByStatusAndNextAttemptAtLessThanEqual(OutboxStatus status, Instant now);
 
     Optional<NotificationOutbox> findBySupportRequest_Id(UUID supportRequestId);
+
+    /** Waits for a delivery in progress, and stops the notification worker from starting another. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select outbox from NotificationOutbox outbox
+            where outbox.supportRequest.id in (
+                select request.id from SupportRequest request where request.recipientContact.id = :contactId)
+            """)
+    List<NotificationOutbox> findByContactForUpdate(UUID contactId);
 }

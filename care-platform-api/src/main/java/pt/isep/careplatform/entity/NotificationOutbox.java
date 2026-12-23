@@ -21,6 +21,7 @@ import java.util.UUID;
 public class NotificationOutbox {
 
     private static final long MAX_BACKOFF_MS = 3_600_000L;
+    private static final String REMOVED_DESTINATION = "removed";
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
@@ -158,6 +159,22 @@ public class NotificationOutbox {
         long delay = Math.min(backoffMs << exponent, MAX_BACKOFF_MS);
         this.status = OutboxStatus.PENDING;
         this.nextAttemptAt = now.plusMillis(delay);
+    }
+
+    /**
+     * Erases the address of a removed contact. A notification that was not sent yet is cancelled.
+     *
+     * @return whether a pending notification was cancelled
+     */
+    public boolean removeRecipient(Instant now) {
+        this.destination = REMOVED_DESTINATION;
+        if (status == OutboxStatus.SENT || status == OutboxStatus.PERMANENTLY_FAILED) {
+            return false;
+        }
+        this.status = OutboxStatus.PERMANENTLY_FAILED;
+        this.nextAttemptAt = now;
+        this.lastError = "Contacto removido antes do envio";
+        return true;
     }
 
     private String truncate(String error) {
