@@ -34,6 +34,20 @@ class ServiceResponseMapperTest {
     }
 
     @Test
+    void theProviderValidityPeriodReplacesTheDefaultUntilAnExternalUpdate() {
+        Instant validUntil = service.getLastUpdated().plus(Duration.ofHours(2));
+        service.updateStatus(ServiceStatus.CLOSED, "09:00 - 18:00", null, validUntil);
+
+        assertEquals(validUntil, mapperAt(validUntil).toResponse(service).validUntil());
+        assertFalse(mapperAt(validUntil).toResponse(service).expired());
+        assertTrue(mapperAt(validUntil.plusMillis(1)).toResponse(service).expired());
+
+        service.applyExternalUpdate("Test Pharmacy", "Boavista", "09:00 - 18:00", "+351220000000");
+        assertEquals(service.getLastUpdated().plus(VALIDITY),
+                mapperAt(validUntil).toResponse(service).validUntil());
+    }
+
+    @Test
     void rejectsAValidityPeriodThatIsNotPositive() {
         assertThrows(IllegalArgumentException.class,
                 () -> new ServiceResponseMapper(Clock.systemUTC(), Duration.ZERO));
