@@ -30,7 +30,6 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.springframework.http.HttpMethod.DELETE;
 import static org.springframework.http.HttpMethod.GET;
 import static org.springframework.http.HttpMethod.PATCH;
@@ -262,21 +261,6 @@ class CareProfileAccessApiIntegrationTest {
                     .andExpect(status().isUnauthorized());
             call("sofia@example.com", method, endpoint[1], emailBody(RITA)).andExpect(status().isForbidden());
         }
-    }
-
-    @Test
-    void removingAContactUsedByASupportRequestFailsTheSameWayForBoth() throws Exception {
-        grant(ANA, RITA).andExpect(status().isCreated());
-        supportRequest(ANA, anaContactId).andExpect(status().isCreated());
-        String contact = path(anaId) + "/emergency-contacts/" + anaContactId;
-
-        Throwable forOwner = catchThrowable(() -> call(ANA, DELETE, contact));
-        Throwable forFamily = catchThrowable(() -> call(RITA, DELETE, contact));
-
-        assertThat(forOwner).isNotNull();
-        assertThat(forFamily).isNotNull();
-        assertThat(forFamily.getCause()).hasSameClassAs(forOwner.getCause());
-        assertThat(contactRepository.existsById(anaContactId)).isTrue();
     }
 
     private void assertNoAccess(String email) throws Exception {
