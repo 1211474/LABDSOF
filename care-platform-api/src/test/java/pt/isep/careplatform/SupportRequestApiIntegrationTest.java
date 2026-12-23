@@ -40,10 +40,13 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -237,6 +240,54 @@ class SupportRequestApiIntegrationTest {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].status").value("DECLINED"));
+    }
+
+    @Test
+    void removingAContactKeepsItsDeliveredRequestWithoutThePersonalData() throws Exception {
+        String token = tokenFor("ana@example.com");
+        String id = createSupportRequest(token, anaContactId);
+        processor.processDue();
+
+        removeAnaContact(token);
+
+        assertThat(emergencyContactRepository.existsById(anaContactId)).isFalse();
+        mockMvc.perform(get("/api/v1/support-requests").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(id))
+                .andExpect(jsonPath("$[0].recipientContactId").isEmpty())
+                .andExpect(jsonPath("$[0].status").value("NOTIFIED"))
+                .andExpect(jsonPath("$[0].notification.status").value("SENT"));
+        assertThat(outboxRepository.findBySupportRequest_Id(UUID.fromString(id)).orElseThrow().getDestination())
+                .doesNotContain("+351910000002");
+    }
+
+    @Test
+    void removingAContactCancelsTheNotificationsItHasNotReceived() throws Exception {
+        String token = tokenFor("ana@example.com");
+        String id = createSupportRequest(token, anaContactId);
+        String brunoToken = tokenFor("bruno@example.com");
+        String brunoRequest = createSupportRequest(brunoToken, brunoContactId);
+
+        removeAnaContact(token);
+        processor.processDue();
+
+        verify(gateway, never()).deliver(any(), eq("+351910000002"), any());
+        mockMvc.perform(get("/api/v1/support-requests/" + id).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("NOTIFICATION_FAILED"))
+                .andExpect(jsonPath("$.notification.status").value("PERMANENTLY_FAILED"))
+                .andExpect(jsonPath("$.notification.attempts").value(0));
+        mockMvc.perform(get("/api/v1/support-requests/" + brunoRequest).header("Authorization", "Bearer " + brunoToken))
+                .andExpect(jsonPath("$.recipientContactId").value(brunoContactId.toString()))
+                .andExpect(jsonPath("$.status").value("NOTIFIED"));
+    }
+
+    private void removeAnaContact(String token) throws Exception {
+        UUID caregiverId = caregiverRepository.findByUser_EmailIgnoreCase("ana@example.com").orElseThrow().getId();
+        mockMvc.perform(delete("/api/v1/caregivers/" + caregiverId + "/emergency-contacts/" + anaContactId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNoContent());
     }
 
     @Test
