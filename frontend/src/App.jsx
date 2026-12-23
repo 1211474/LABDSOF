@@ -624,7 +624,7 @@ function ServiceAuditHistory() {
                 {[
                   ROLE_LABELS[entry.actorRole] ?? entry.actorRole,
                   entry.actorOrganisation,
-                  `ref. ${entry.actorId.slice(0, 8)}`
+                  `ref. ${entry.actorId.slice(-8)}`
                 ].filter(Boolean).join(' · ')}
               </p>
               <p className="text-sm text-slate-700">

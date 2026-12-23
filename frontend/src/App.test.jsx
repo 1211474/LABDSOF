@@ -371,7 +371,7 @@ describe('App', () => {
     const otherService = { ...services[0], id: 'service-2', name: 'Centro de Dia' }
     const entry = {
       id: 'entry-1',
-      actorId: '12345678-aaaa-bbbb-cccc-000000000000',
+      actorId: '00000000-0000-0000-0000-000012345678',
       actorRole: 'PROVIDER',
       actorOrganisation: 'Farmácia da Boavista',
       action: 'UPDATE',
