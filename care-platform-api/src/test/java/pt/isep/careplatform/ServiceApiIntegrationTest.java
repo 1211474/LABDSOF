@@ -28,6 +28,8 @@ import pt.isep.careplatform.repository.NotificationOutboxRepository;
 import pt.isep.careplatform.repository.SupportRequestRepository;
 import pt.isep.careplatform.repository.UserRepository;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -35,6 +37,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -42,6 +45,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -269,6 +273,72 @@ class ServiceApiIntegrationTest {
                 .andExpect(jsonPath("$.expired").value(false));
         mockMvc.perform(get("/api/v1/services/" + id))
                 .andExpect(jsonPath("$.expired").value(false));
+    }
+
+    @Test
+    void providerValidityPeriodIsSavedWithTheUpdateAndExpiresByItself() throws Exception {
+        SupportService service = serviceNamed("Test Pharmacy");
+        // Longer than the default period, so the default cannot explain the result.
+        Instant validUntil = inDays(60);
+
+        publish(service, "{\"status\":\"CLOSED\",\"validUntil\":\"" + validUntil + "\"}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currentStatus").value("CLOSED"))
+                .andExpect(jsonPath("$.validUntil").value(validUntil.toString()))
+                .andExpect(jsonPath("$.expired").value(false));
+        mockMvc.perform(get("/api/v1/services/" + service.getId()))
+                .andExpect(jsonPath("$.validUntil").value(validUntil.toString()));
+
+        jdbcTemplate.update("update support_services set valid_until = ? where id = ?",
+                Timestamp.from(Instant.now().minusSeconds(1)), service.getId());
+        mockMvc.perform(get("/api/v1/services/" + service.getId()))
+                .andExpect(jsonPath("$.currentStatus").value("CLOSED"))
+                .andExpect(jsonPath("$.expired").value(true));
+    }
+
+    @Test
+    void rejectsMissingPastAndInvalidValidityPeriodsWithoutSavingAnything() throws Exception {
+        SupportService service = serviceNamed("Test Pharmacy");
+        Map<String, String> rejected = Map.of(
+                "", "Indique até quando esta informação é válida.",
+                ",\"validUntil\":null", "Indique até quando esta informação é válida.",
+                ",\"validUntil\":\"2020-01-01T00:00:00Z\"", "A data de validade tem de ser no futuro.",
+                ",\"validUntil\":\"+1000000000-12-31T23:59:59Z\"", "A data de validade é demasiado distante.",
+                ",\"validUntil\":\"amanhã\"", "A data de validade não é válida.");
+
+        for (var entry : rejected.entrySet()) {
+            publish(service, "{\"status\":\"CLOSED\",\"officialNotice\":\"Rejected\"" + entry.getKey() + "}")
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail").value(entry.getValue()));
+        }
+
+        SupportService unchanged = serviceNamed("Test Pharmacy");
+        assertEquals(ServiceStatus.OPEN, unchanged.getCurrentStatus());
+        assertNull(unchanged.getOfficialNotice());
+        assertNull(unchanged.getValidUntil());
+        assertEquals(service.getLastUpdated(), unchanged.getLastUpdated());
+    }
+
+    @Test
+    void otherUnreadableBodiesKeepTheDefaultErrorHandling() throws Exception {
+        publish(serviceNamed("Test Pharmacy"), "{\"status\":\"INVALID\"}")
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(""));
+    }
+
+    @Test
+    void rejectsAnotherOrganisationServiceWhateverTheValidityPeriod() throws Exception {
+        SupportService other = serviceNamed("Test Day Centre");
+
+        publish(other, "{\"status\":\"CLOSED\",\"validUntil\":\"" + inDays(7) + "\"}")
+                .andExpect(status().isForbidden());
+        publish(other, "{\"status\":\"CLOSED\",\"validUntil\":\"2020-01-01T00:00:00Z\"}")
+                .andExpect(status().isForbidden());
+        publish(other, "{\"status\":\"CLOSED\"}").andExpect(status().isForbidden());
+
+        SupportService unchanged = serviceNamed("Test Day Centre");
+        assertEquals(ServiceStatus.TEMPORARILY_CLOSED, unchanged.getCurrentStatus());
+        assertNull(unchanged.getValidUntil());
     }
 
     @Test
@@ -734,9 +804,10 @@ class ServiceApiIntegrationTest {
                                 {
                                   "status":"TEMPORARILY_CLOSED",
                                   "operatingHours":"10:00 - 16:00",
-                                  "officialNotice":"Closed for renovation"
+                                  "officialNotice":"Closed for renovation",
+                                  "validUntil":"%s"
                                 }
-                                """))
+                                """.formatted(inDays(7))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.currentStatus").value("TEMPORARILY_CLOSED"))
                 .andExpect(jsonPath("$.operatingHours").value("10:00 - 16:00"))
@@ -1175,13 +1246,14 @@ class ServiceApiIntegrationTest {
         mockMvc.perform(patch("/api/v1/services/" + service.getId() + "/provider-status")
                         .header("Authorization", "Bearer " + token)
                         .contentType(APPLICATION_JSON)
-                        .content("{\"status\":\"TEMPORARILY_CLOSED\",\"officialNotice\":\"Original notice\"}"))
+                        .content("{\"status\":\"TEMPORARILY_CLOSED\",\"officialNotice\":\"Original notice\",\"validUntil\":\""
+                                + inDays(7) + "\"}"))
                 .andExpect(status().isOk());
 
         mockMvc.perform(patch("/api/v1/services/" + service.getId() + "/provider-status")
                         .header("Authorization", "Bearer " + token)
                         .contentType(APPLICATION_JSON)
-                        .content("{\"status\":\"CLOSED\"}"))
+                        .content("{\"status\":\"CLOSED\",\"validUntil\":\"" + inDays(7) + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.currentStatus").value("CLOSED"))
                 .andExpect(jsonPath("$.operatingHours").value("09:00 - 18:00"))
@@ -1296,7 +1368,24 @@ class ServiceApiIntegrationTest {
         return mockMvc.perform(patch("/api/v1/services/" + serviceId + "/provider-status")
                 .header("Authorization", "Bearer " + token)
                 .contentType(APPLICATION_JSON)
-                .content("{\"status\":\"OPEN\"" + extraJson + "}"));
+                .content("{\"status\":\"OPEN\",\"validUntil\":\"" + inDays(7) + "\"" + extraJson + "}"));
+    }
+
+    private ResultActions publish(SupportService service, String json) throws Exception {
+        return mockMvc.perform(patch("/api/v1/services/" + service.getId() + "/provider-status")
+                .header("Authorization", "Bearer " + tokenFor("provider@example.com"))
+                .contentType(APPLICATION_JSON)
+                .content(json));
+    }
+
+    private SupportService serviceNamed(String name) {
+        return supportServiceRepository.findAll().stream()
+                .filter(service -> service.getName().equals(name))
+                .findFirst().orElseThrow();
+    }
+
+    private static Instant inDays(int days) {
+        return Instant.now().plus(days, ChronoUnit.DAYS).truncatedTo(ChronoUnit.SECONDS);
     }
 
     private String caregiverToken() throws Exception {

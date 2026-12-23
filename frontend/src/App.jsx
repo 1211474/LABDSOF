@@ -133,6 +133,16 @@ function formatLocalDateTime(value) {
   return localDate.toISOString().slice(0, 16)
 }
 
+// The input works in minutes, so the earliest selectable value is the next full minute.
+function earliestValidity() {
+  return formatLocalDateTime(new Date(Date.now() + 60_000))
+}
+
+function currentValidity(service) {
+  const validUntil = new Date(service.validUntil ?? '')
+  return Number.isNaN(validUntil.getTime()) || validUntil <= new Date() ? '' : formatLocalDateTime(validUntil)
+}
+
 function formatRequestDate(value) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''
@@ -555,6 +565,7 @@ export default function App() {
   const [detailsMessage, setDetailsMessage] = useState('')
   const [providerServices, setProviderServices] = useState(null)
   const [providerServicesError, setProviderServicesError] = useState('')
+  const [providerSaveError, setProviderSaveError] = useState(null)
   const [providerSavingId, setProviderSavingId] = useState(null)
   const [providerStatusMessage, setProviderStatusMessage] = useState('')
 
@@ -717,6 +728,8 @@ export default function App() {
     if (authUser?.role !== 'PROVIDER') {
       setProviderServices(null)
       setProviderServicesError('')
+      setProviderSaveError(null)
+      setProviderStatusMessage('')
       return
     }
 
@@ -1051,16 +1064,27 @@ export default function App() {
   async function handleProviderStatusSave(event, service) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
-    setProviderSavingId(service.id)
     setProviderStatusMessage('')
-    setProviderServicesError('')
+    setProviderSaveError(null)
+
+    const validUntil = new Date(form.get('validUntil'))
+    if (Number.isNaN(validUntil.getTime()) || validUntil <= new Date()) {
+      setProviderSaveError({
+        serviceId: service.id,
+        message: 'Indique uma data e hora futuras até quando esta informação é válida.'
+      })
+      return
+    }
+
+    setProviderSavingId(service.id)
 
     try {
       const updated = await updateProviderServiceStatus(service.id, {
         status: form.get('status'),
         operatingHours: form.get('operatingHours').trim(),
         officialNotice: form.get('officialNotice').trim(),
-        accessibilityTags: form.getAll('accessibilityTags')
+        accessibilityTags: form.getAll('accessibilityTags'),
+        validUntil: validUntil.toISOString()
       })
       setProviderServices((current) => current.map((item) => (
         item.id === updated.id ? updated : item
@@ -1071,7 +1095,7 @@ export default function App() {
       setServiceDetail((current) => current?.id === updated.id ? updated : current)
       setProviderStatusMessage(`${updated.name}: estado oficial guardado.`)
     } catch (requestError) {
-      setProviderServicesError(requestError.message)
+      setProviderSaveError({ serviceId: service.id, message: requestError.message })
     } finally {
       setProviderSavingId(null)
     }
@@ -2355,6 +2379,26 @@ export default function App() {
                       className="rounded-lg border-2 border-slate-500 px-3 py-2"
                     />
                   </label>
+                  <div className="grid gap-1">
+                    <label htmlFor={`valid-until-${service.id}`}>Informação válida até</label>
+                    <input
+                      id={`valid-until-${service.id}`}
+                      name="validUntil"
+                      type="datetime-local"
+                      defaultValue={currentValidity(service)}
+                      min={earliestValidity()}
+                      max="9999-12-30T23:59"
+                      required
+                      aria-describedby={`valid-until-help-${service.id}`}
+                      className="min-h-12 rounded-lg border-2 border-slate-500 px-3"
+                    />
+                    <p id={`valid-until-help-${service.id}`} className="text-sm text-slate-700">
+                      Depois desta data, os cuidadores são avisados de que a informação pode estar desatualizada.
+                    </p>
+                  </div>
+                  {providerSaveError?.serviceId === service.id ? (
+                    <p className="font-semibold text-red-950" role="alert">{providerSaveError.message}</p>
+                  ) : null}
                   <button
                     className="min-h-12 rounded-xl bg-emerald-800 px-5 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:opacity-60"
                     type="submit"
