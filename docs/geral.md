@@ -789,6 +789,7 @@ We built a story map to create a clear, prioritised product backlog. It shows ho
 | E6 | Service information | Provider verification and updates, information validity, external data source |
 | E7 | Inclusive, privacy-first design | Accessible mobile-first UI, data minimisation |
 | E8 | Quality and operations | Automated tests, CI/CD, logging, health checks, metrics, failure handling |
+| E9 | Volunteer network | Volunteer registration, district/support-type preferences, notification opt-in and vetting lifecycle |
 
 # Product Backlog
 Stories are estimated with standard Fibonacci story points (1, 2, 3, 5, 8, 13) and must meet the project's Definition of Ready (DoR). Estimates are the first team proposal and should be confirmed in planning.
@@ -854,6 +855,7 @@ Stories are estimated with standard Fibonacci story points (1, 2, 3, 5, 8, 13) a
 | US38 | E8 | Failure handling and one demonstrated failure | As the team, we want the system to handle failures gracefully and to demonstrate one failure scenario, so that we show how it degrades safely. | Must | 5 |
 | US39 | E6 | Choose the external data source (to decide) | As the team, we want to decide which external data source to integrate, so that we can plan the integration. | Must | 2 |
 | US40 | E6 | Integrate the external data source | As the platform, I want to integrate the chosen external data source, so that service information is enriched beyond provider updates. | Must | 5 |
+| US45 | E9 | Register as a volunteer and enable notifications | As a volunteer, I want to set my district and the kind of support I can give, and turn on volunteering notifications, so that I receive requests near me. | Should | 3 |
 
 > US39 is a short decision task (spike); the external data source has not been decided yet.
 
@@ -869,9 +871,24 @@ Stories are estimated with standard Fibonacci story points (1, 2, 3, 5, 8, 13) a
 | E6 Service information | US15, US16, US23, US24, US25, US32, US39, US40 |
 | E7 Inclusive, privacy-first design | US33, US34 |
 | E8 Quality and operations | US35, US36, US37, US38 |
+| E9 Volunteer network | US45 |
 
 # Acceptance Criteria
 Acceptance criteria (Given / When / Then) for the Release 1 stories. Stories without criteria still have to be defined before they meet the DoR.
+
+### US45: Register as a volunteer and enable notifications
+
+```gherkin
+Given an authenticated user with the VOLUNTEER role,
+When they save a volunteer profile with their district (from the closed list of 18 districts + 2 autonomous regions), support types (coarse non-medical tags), and volunteering notifications on,
+Then the profile is saved with vetting_status PENDING (per draft ADR-014) and only they can view or edit it.
+
+Given a volunteer turns volunteering notifications off,
+Then they stop being eligible to receive new requests.
+
+Given another user calls the API for this volunteer's profile,
+Then the API responds 403.
+```
 
 ### US01 / US02: Log in and restrict features by role
 
@@ -2044,6 +2061,25 @@ Consistent with ADR-011: an unreachable or misconfigured external source causes 
 *   The exact resource id and column names must be confirmed against the live catalogue at deployment time, not fixed at design time.
 ### Decision Status
 **Approved.** Resolves the open decision previously tracked in `CLAUDE.md`'s "External data source for enriching service information" item.
+* * *
+
+# ADR-014 — Volunteer Vetting Policy (Draft)
+## Context
+Epic E9 introduces community volunteers (`UserRole.VOLUNTEER`) who can declare their Portuguese district (18 mainland districts + 2 autonomous regions), coarse non-medical support types, and notification preferences (US45). Because volunteers interact with vulnerable care recipients and informal caregivers, the platform cannot blindly route requests to unvetted accounts.
+
+## Proposed Decision (Status: Draft — Awaiting Team Confirmation)
+1. **Default state on registration:** Every new volunteer profile starts with `vetting_status = PENDING`. Volunteers may create, view, and edit their own profile preferences and toggle notifications at any time, but cannot set or modify `vetting_status` via the API.
+2. **Eligibility gate:** A volunteer is eligible to receive new support requests (`eligibleForRequests = true`) **only** when `vetting_status == APPROVED` **and** `notifications_enabled == true`.
+3. **No sensitive document uploads in-platform:** Consistent with ADR-010 (data minimisation / no mandatory document uploads), the database stores only the coarse `vetting_status` enum (`PENDING`, `APPROVED`, `REJECTED`), not identity scans or criminal-record certificates.
+
+## Options to Decide Before Approval
+1. **Manual admin review (`PLATFORM_ADMIN`)** — administrators verify volunteers out-of-band (e.g., via partner IPSS/municipality) and transition `vetting_status` to `APPROVED` or `REJECTED`. *Pros:* simple, high accountability, zero document storage. *Cons:* manual bottleneck at scale.
+2. **Partner-organisation endorsement** — verified `PROVIDER` organisations vouch for volunteers linked to their institution. *Pros:* leverages local trust networks. *Cons:* requires partner onboarding workflows.
+3. **External identity / background-check integration** — delegate verification to a third-party service and store only pass/fail status. *Pros:* scales better. *Cons:* integration cost, legal/GDPR review, and operational dependency.
+4. **Community self-declared (unvetted)** — no approval gate; rely only on disclaimers. *Pros:* zero friction. *Cons:* unacceptable safety risk for dependent care contexts (not recommended).
+
+## Decision Status
+**Proposed / Draft — Team review required.** Interim schema (`V22__volunteer_profile.sql`) enforces `PENDING` by default so US45 is unblocked without exposing caregivers to unvetted volunteers.
 * * *
 
 # 8.2 Proposed High-Level Architecture
