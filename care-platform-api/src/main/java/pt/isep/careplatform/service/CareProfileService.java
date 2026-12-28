@@ -13,13 +13,16 @@ import pt.isep.careplatform.dto.EmergencyContactResponse;
 import pt.isep.careplatform.entity.CareRecipient;
 import pt.isep.careplatform.entity.Caregiver;
 import pt.isep.careplatform.entity.EmergencyContact;
+import pt.isep.careplatform.entity.NotificationOutbox;
 import pt.isep.careplatform.entity.User;
 import pt.isep.careplatform.entity.UserRole;
 import pt.isep.careplatform.repository.CareRecipientRepository;
 import pt.isep.careplatform.repository.CaregiverRepository;
 import pt.isep.careplatform.repository.EmergencyContactRepository;
+import pt.isep.careplatform.repository.NotificationOutboxRepository;
 import pt.isep.careplatform.repository.UserRepository;
 
+import java.time.Clock;
 import java.util.List;
 import java.util.UUID;
 
@@ -31,19 +34,25 @@ public class CareProfileService {
     private final EmergencyContactRepository emergencyContactRepository;
     private final UserRepository userRepository;
     private final CareProfileAccessService accessService;
+    private final NotificationOutboxRepository outboxRepository;
+    private final Clock clock;
 
     public CareProfileService(
             CaregiverRepository caregiverRepository,
             CareRecipientRepository recipientRepository,
             EmergencyContactRepository emergencyContactRepository,
             UserRepository userRepository,
-            CareProfileAccessService accessService
+            CareProfileAccessService accessService,
+            NotificationOutboxRepository outboxRepository,
+            Clock clock
     ) {
         this.caregiverRepository = caregiverRepository;
         this.recipientRepository = recipientRepository;
         this.emergencyContactRepository = emergencyContactRepository;
         this.userRepository = userRepository;
         this.accessService = accessService;
+        this.outboxRepository = outboxRepository;
+        this.clock = clock;
     }
 
     @Transactional
@@ -121,7 +130,8 @@ public class CareProfileService {
                 caregiver,
                 request.displayName().trim(),
                 request.phoneNumber().trim(),
-                trimOrNull(request.relationship())
+                trimOrNull(request.relationship()),
+                trimOrNull(request.email())
         ));
         return EmergencyContactResponse.from(contact);
     }
@@ -135,14 +145,22 @@ public class CareProfileService {
     ) {
         Caregiver caregiver = accessService.accessibleCaregiver(email, caregiverId);
         EmergencyContact contact = ownedEmergencyContact(caregiver, contactId);
-        contact.update(request.displayName().trim(), request.phoneNumber().trim(), trimOrNull(request.relationship()));
+        contact.update(request.displayName().trim(), request.phoneNumber().trim(), trimOrNull(request.relationship()),
+                trimOrNull(request.email()));
         return EmergencyContactResponse.from(contact);
     }
 
     @Transactional
     public void removeEmergencyContact(String email, UUID caregiverId, UUID contactId) {
         Caregiver caregiver = accessService.accessibleCaregiver(email, caregiverId);
-        emergencyContactRepository.delete(ownedEmergencyContact(caregiver, contactId));
+        EmergencyContact contact = ownedEmergencyContact(caregiver, contactId);
+        for (NotificationOutbox notification : outboxRepository.findByContactForUpdate(contact.getId())) {
+            // The caregiver must see that nobody was told about a request whose contact is gone.
+            if (notification.removeRecipient(clock.instant())) {
+                notification.getSupportRequest().markNotificationFailed();
+            }
+        }
+        emergencyContactRepository.delete(contact);
     }
 
     private User caregiverUser(String email) {

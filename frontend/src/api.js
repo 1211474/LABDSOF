@@ -272,6 +272,20 @@ export async function createSupportRequest(request) {
   return body
 }
 
+async function supportRequestCall(path, fallbackMessage, options = {}) {
+  const response = await fetch(apiUrl(`/api/v1/support-requests/${path}`), {
+    ...options,
+    headers: { 'Content-Type': 'application/json', ...authenticatedHeaders() }
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    const error = new Error(body.detail || fallbackMessage)
+    error.status = response.status
+    throw error
+  }
+  return body
+}
+
 export async function fetchSupportRequests() {
   const response = await fetch(apiUrl('/api/v1/support-requests'), {
     headers: authenticatedHeaders()
@@ -285,6 +299,20 @@ export async function fetchSupportRequests() {
   return body
 }
 
+export function fetchSupportRequest(id) {
+  return supportRequestCall(id, 'Não foi possível atualizar o estado do pedido.')
+}
+
+export function fetchAssignedSupportRequests() {
+  return supportRequestCall('assigned', 'Não foi possível carregar os pedidos.')
+}
+
+export function answerSupportRequest(id, status) {
+  return supportRequestCall(`${id}/status`, 'Não foi possível guardar a sua resposta.', {
+    method: 'PATCH',
+    body: JSON.stringify({ status })
+  })
+}
 export async function askNavigator(query) {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 8000)
