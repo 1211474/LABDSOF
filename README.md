@@ -361,7 +361,7 @@ Users with the `VOLUNTEER` role can manage their own volunteer profile:
 - `GET /api/v1/volunteers/{id}` and `PATCH /api/v1/volunteers/{id}` return or update the profile only for its owner (`403 Forbidden` for any other volunteer or role, `401 Unauthorized` when unauthenticated).
 - `district` must come from the closed list of Portugal's 18 districts + 2 autonomous regions (`District` enum), `supportTypes` from coarse non-medical tags (`VolunteerSupportType` enum: `COMPANIONSHIP`, `TRANSPORT`, `SHOPPING`, `PHARMACY_PICKUP`, `MEAL_PREPARATION`, `OTHER_NON_MEDICAL`), and `notificationsEnabled` toggles eligibility for new requests.
 - `vettingStatus` defaults to `PENDING` (see draft **ADR-014** in `docs/geral.md`) and cannot be supplied by the client. Volunteers are eligible for requests only when `vettingStatus == APPROVED` and `notificationsEnabled == true`.
-- Migration `V22__volunteer_profile.sql` leaves `V18`–`V21` open for pending PRs (#38–#41, #44) and seeds demo account `ines@example.com` (`VOLUNTEER`, same demo password as the other demo accounts). Note: Flyway `outOfOrder` defaults to `false`, so if an environment applies `V22` before `V18`–`V21` are merged, renumber or reset the local database when integrating.
+- Migration `V23__volunteer_profile.sql` follows `V22__removable_emergency_contacts.sql` on `main` (leaving `V18`–`V21` open for pending PRs `#38`–`#41`, `#44`) and seeds demo account `ines@example.com` (`VOLUNTEER`, same demo password as the other demo accounts). Note: Flyway `outOfOrder` defaults to `false`, so if an environment applies `V23` before `V18`–`V21` are merged, renumber or reset the local database when integrating.
 
 ## Support-request notifications (US14)
 

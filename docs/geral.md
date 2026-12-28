@@ -2079,7 +2079,7 @@ Epic E9 introduces community volunteers (`UserRole.VOLUNTEER`) who can declare t
 4. **Community self-declared (unvetted)** — no approval gate; rely only on disclaimers. *Pros:* zero friction. *Cons:* unacceptable safety risk for dependent care contexts (not recommended).
 
 ## Decision Status
-**Proposed / Draft — Team review required.** Interim schema (`V22__volunteer_profile.sql`) enforces `PENDING` by default so US45 is unblocked without exposing caregivers to unvetted volunteers.
+**Proposed / Draft — Team review required.** Interim schema (`V23__volunteer_profile.sql`) enforces `PENDING` by default so US45 is unblocked without exposing caregivers to unvetted volunteers.
 * * *
 
 # 8.2 Proposed High-Level Architecture
