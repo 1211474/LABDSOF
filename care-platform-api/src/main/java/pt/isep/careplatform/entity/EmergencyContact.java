@@ -33,14 +33,29 @@ public class EmergencyContact {
     @Column(name = "relationship", length = 60)
     private String relationship;
 
+    /** Account email of the support member who may answer requests sent to this contact. */
+    @Column(length = 320)
+    private String email;
+
     protected EmergencyContact() {
     }
 
     public EmergencyContact(Caregiver caregiver, String displayName, String phoneNumber, String relationship) {
+        this(caregiver, displayName, phoneNumber, relationship, null);
+    }
+
+    public EmergencyContact(
+            Caregiver caregiver,
+            String displayName,
+            String phoneNumber,
+            String relationship,
+            String email
+    ) {
         this.caregiver = caregiver;
         this.displayName = displayName;
         this.phoneNumber = phoneNumber;
         this.relationship = relationship;
+        this.email = email;
     }
 
     public UUID getId() {
@@ -63,9 +78,14 @@ public class EmergencyContact {
         return relationship;
     }
 
-    public void update(String displayName, String phoneNumber, String relationship) {
+    public String getEmail() {
+        return email;
+    }
+
+    public void update(String displayName, String phoneNumber, String relationship, String email) {
         this.displayName = displayName;
         this.phoneNumber = phoneNumber;
         this.relationship = relationship;
+        this.email = email;
     }
 }

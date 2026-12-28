@@ -192,7 +192,7 @@ class CareProfileApiIntegrationTest {
 
         JsonNode body = objectMapper.readTree(response);
         assertThat(fieldNames(body))
-                .containsExactlyInAnyOrder("id", "displayName", "phoneNumber", "relationship");
+                .containsExactlyInAnyOrder("id", "displayName", "phoneNumber", "relationship", "email");
     }
 
     @Test
