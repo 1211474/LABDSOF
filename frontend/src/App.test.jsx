@@ -1161,4 +1161,297 @@ describe('App', () => {
       .toHaveAttribute('href', '#/servicos')
     expect(screen.getByRole('button', { name: /procurar ajuda/i })).toBeEnabled()
   })
+
+  function mockAssistedSetupBackend({ initialProfile = null, profileResponses = {} } = {}) {
+    let currentProfile = initialProfile ? { ...initialProfile } : null
+    const calls = []
+
+    global.fetch = vi.fn(async (url, options = {}) => {
+      const method = options.method ?? 'GET'
+      calls.push({ url, method, body: options.body ? JSON.parse(options.body) : null, headers: options.headers })
+
+      if (url === '/api/v1/auth/login') {
+        return { ok: true, json: async () => ({ token: 'caregiver-token', role: 'CAREGIVER', permissions: [] }) }
+      }
+      if (url === '/api/v1/caregivers/me' && method === 'GET') {
+        if (profileResponses.getMe) return profileResponses.getMe(currentProfile)
+        return currentProfile
+          ? { ok: true, json: async () => currentProfile }
+          : { ok: false, status: 404, json: async () => ({}) }
+      }
+      if (url === '/api/v1/caregivers' && method === 'POST') {
+        if (profileResponses.postProfile) return profileResponses.postProfile(currentProfile)
+        currentProfile = {
+          id: 'caregiver-new',
+          userId: 'user-new',
+          ...JSON.parse(options.body),
+          recipients: [],
+          emergencyContacts: []
+        }
+        return { ok: true, status: 201, json: async () => currentProfile }
+      }
+      if (url === '/api/v1/caregivers/caregiver-new' && method === 'PATCH') {
+        currentProfile = { ...currentProfile, ...JSON.parse(options.body) }
+        return { ok: true, json: async () => currentProfile }
+      }
+      if (url === '/api/v1/caregivers/caregiver-1' && method === 'PATCH') {
+        currentProfile = { ...currentProfile, ...JSON.parse(options.body) }
+        return { ok: true, json: async () => currentProfile }
+      }
+      if (url.endsWith('/emergency-contacts') && method === 'POST') {
+        const payload = JSON.parse(options.body)
+        const contact = {
+          id: `contact-${currentProfile.emergencyContacts.length + 10}`,
+          displayName: payload.displayName,
+          phoneNumber: payload.phoneNumber,
+          relationship: payload.relationship || null,
+          email: payload.email || null
+        }
+        currentProfile = {
+          ...currentProfile,
+          emergencyContacts: [...currentProfile.emergencyContacts, contact]
+        }
+        return { ok: true, status: 201, json: async () => contact }
+      }
+      if (url.includes('/emergency-contacts/') && method === 'DELETE') {
+        const contactId = url.split('/').pop()
+        currentProfile = {
+          ...currentProfile,
+          emergencyContacts: currentProfile.emergencyContacts.filter((item) => item.id !== contactId)
+        }
+        return { ok: true, status: 204, json: async () => ({}) }
+      }
+      if (url === '/api/v1/support-requests') {
+        return { ok: true, json: async () => [] }
+      }
+      return { ok: true, json: async () => services }
+    })
+
+    return calls
+  }
+
+  async function loginAsCaregiver() {
+    await openLoginPage()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@example.com' } })
+    fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+    await screen.findByRole('heading', { name: 'Do que precisa agora?' })
+  }
+
+  function basicProfileSection() {
+    return within(screen.getByRole('region', { name: 'Dados básicos do cuidador' }))
+  }
+
+  it('lets a family member set up a caregiver profile and emergency contacts in the caregiver session', async () => {
+    const calls = mockAssistedSetupBackend()
+    render(<App />)
+    await loginAsCaregiver()
+
+    fireEvent.click(screen.getByRole('link', { name: 'Abrir configuração acompanhada' }))
+    await screen.findByRole('heading', { name: 'Configuração acompanhada', level: 2 })
+    expect(window.location.hash).toBe('#/configuracao-acompanhada')
+    expect(document.title).toBe('Configuração acompanhada | CareBnB')
+    expect(within(screen.getByRole('region', { name: 'Esta configuração decorre na sessão do cuidador' }))
+      .getByText('ana@example.com')).toBeInTheDocument()
+
+    fireEvent.submit(basicProfileSection().getByRole('form'))
+    expect(screen.getByRole('alert')).toHaveTextContent('Preencha o nome de apresentação')
+
+    fireEvent.change(basicProfileSection().getByLabelText('Nome de apresentação'), { target: { value: '  Ana Silva  ' } })
+    fireEvent.change(basicProfileSection().getByLabelText('Telefone de contacto'), { target: { value: ' +351 912 345 678 ' } })
+    fireEvent.change(basicProfileSection().getByLabelText('Zona aproximada'), { target: { value: ' Boavista ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar perfil e continuar' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('autoriza guardar estes dados')
+    expect(calls.some((call) => call.method === 'POST' && call.url === '/api/v1/caregivers')).toBe(false)
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'O cuidador autoriza guardar estes dados na sua conta' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar perfil e continuar' }))
+
+    await screen.findByRole('heading', { name: 'Contactos de emergência', level: 2 })
+    const createCall = calls.find((call) => call.method === 'POST' && call.url === '/api/v1/caregivers')
+    expect(createCall.body).toEqual({
+      displayName: 'Ana Silva',
+      phoneNumber: '+351 912 345 678',
+      coarseLocation: 'Boavista'
+    })
+    expect(createCall.headers.Authorization).toBe('Bearer caregiver-token')
+    expect(screen.getByRole('button', { name: 'Continuar para revisão' })).toBeDisabled()
+
+    fireEvent.submit(screen.getByRole('form', { name: 'Adicionar contacto de emergência' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Indique o nome e o telefone do contacto')
+
+    const contactForm = within(screen.getByRole('form', { name: 'Adicionar contacto de emergência' }))
+    fireEvent.change(contactForm.getByLabelText('Nome do contacto'), { target: { value: 'João Silva' } })
+    fireEvent.change(contactForm.getByLabelText('Telefone do contacto'), { target: { value: '+351 913 000 000' } })
+    fireEvent.change(contactForm.getByLabelText('Relação (opcional)'), { target: { value: 'Filho' } })
+    fireEvent.change(contactForm.getByLabelText('Email do contacto (opcional)'), { target: { value: 'joao@example.com' } })
+    fireEvent.click(contactForm.getByRole('button', { name: 'Adicionar contacto' }))
+
+    await screen.findByRole('link', { name: 'Ligar para João Silva' })
+    expect(screen.getByRole('button', { name: 'Continuar para revisão' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar para revisão' }))
+    await screen.findByRole('heading', { name: 'Rever e concluir', level: 2 })
+    const review = within(screen.getByRole('region', { name: 'Rever e concluir' }))
+    expect(review.getByText('Ana Silva')).toBeInTheDocument()
+    expect(review.getByText('Boavista')).toBeInTheDocument()
+    expect(review.getByRole('link', { name: 'Ligar para João Silva' })).toHaveAttribute('href', 'tel:+351 913 000 000')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Concluir configuração' }))
+    await screen.findByRole('heading', { name: 'Do que precisa agora?' })
+    expect(window.location.hash).toBe('#/inicio')
+    expect(screen.getByText('Um toque pesquisa na sua zona: Boavista.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ligar para João Silva' })).toBeInTheDocument()
+  })
+
+  it('pre-fills assisted setup for an existing profile, updates with PATCH and manages contacts', async () => {
+    const calls = mockAssistedSetupBackend({ initialProfile: dashboardProfile })
+    render(<App />)
+    await loginAsCaregiver()
+    await screen.findByText('Um toque pesquisa na sua zona: Boavista.')
+
+    fireEvent.click(screen.getByRole('link', { name: 'A minha rede' }))
+    fireEvent.click(await screen.findByRole('link', { name: /Configurar com ajuda de um familiar/i }))
+
+    const section = await screen.findByRole('region', { name: 'Dados básicos do cuidador' })
+    await waitFor(() => {
+      expect(within(section).getByLabelText('Nome de apresentação')).toHaveValue('Ana')
+    })
+    expect(within(section).getByLabelText('Telefone de contacto')).toHaveValue('+351910000001')
+    expect(within(section).getByLabelText('Zona aproximada')).toHaveValue('Boavista')
+
+    fireEvent.change(within(section).getByLabelText('Zona aproximada'), { target: { value: 'Campanhã' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'O cuidador autoriza guardar estes dados na sua conta' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar perfil e continuar' }))
+
+    await screen.findByRole('heading', { name: 'Contactos de emergência', level: 2 })
+    expect(calls.some((call) => call.method === 'POST' && call.url === '/api/v1/caregivers')).toBe(false)
+    const patchCall = calls.find((call) => call.method === 'PATCH' && call.url === '/api/v1/caregivers/caregiver-1')
+    expect(patchCall.body.coarseLocation).toBe('Campanhã')
+    expect(screen.getByRole('link', { name: 'Ligar para João' })).toBeInTheDocument()
+
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Remover João' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Continuar para revisão' })).toBeDisabled()
+    })
+    expect(calls.some((call) => call.method === 'DELETE'
+      && call.url === '/api/v1/caregivers/caregiver-1/emergency-contacts/contact-1')).toBe(true)
+    confirmSpy.mockRestore()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Voltar aos dados básicos' }))
+    expect(basicProfileSection().getByLabelText('Zona aproximada')).toHaveValue('Campanhã')
+  })
+
+  it('recovers from a profile conflict by updating the caregiver existing profile', async () => {
+    const existing = { ...dashboardProfile, id: 'caregiver-1' }
+    const calls = mockAssistedSetupBackend({
+      initialProfile: null,
+      profileResponses: {
+        getMe: (current) => current
+          ? { ok: true, json: async () => current }
+          : { ok: false, status: 404, json: async () => ({}) },
+        postProfile: () => ({ ok: false, status: 409, json: async () => ({}) })
+      }
+    })
+    // Simulate a profile that already exists on the server although /me initially returned 404.
+    let meLoads = 0
+    const baseFetch = global.fetch
+    global.fetch = vi.fn((url, options) => {
+      if (url === '/api/v1/caregivers/me' && !options?.method) {
+        meLoads += 1
+        if (meLoads === 1) return Promise.resolve({ ok: false, status: 404, json: async () => ({}) })
+        return Promise.resolve({ ok: true, json: async () => existing })
+      }
+      return baseFetch(url, options)
+    })
+
+    render(<App />)
+    await loginAsCaregiver()
+    fireEvent.click(screen.getByRole('link', { name: 'Abrir configuração acompanhada' }))
+    await screen.findByRole('region', { name: 'Dados básicos do cuidador' })
+
+    fireEvent.change(basicProfileSection().getByLabelText('Nome de apresentação'), { target: { value: 'Ana' } })
+    fireEvent.change(basicProfileSection().getByLabelText('Telefone de contacto'), { target: { value: '+351910000001' } })
+    fireEvent.change(basicProfileSection().getByLabelText('Zona aproximada'), { target: { value: 'Boavista' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'O cuidador autoriza guardar estes dados na sua conta' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar perfil e continuar' }))
+
+    await screen.findByRole('heading', { name: 'Contactos de emergência', level: 2 })
+    const patchCall = calls.find((call) => call.method === 'PATCH')
+    expect(patchCall?.url).toBe('/api/v1/caregivers/caregiver-1')
+  })
+
+  it('shows backend validation and authorization errors without advancing the wizard', async () => {
+    let failureStatus = 400
+    const calls = mockAssistedSetupBackend({
+      profileResponses: {
+        postProfile: () => ({ ok: false, status: failureStatus, json: async () => ({}) })
+      }
+    })
+    render(<App />)
+    await loginAsCaregiver()
+    fireEvent.click(screen.getByRole('link', { name: 'Abrir configuração acompanhada' }))
+    await screen.findByRole('region', { name: 'Dados básicos do cuidador' })
+
+    fireEvent.change(basicProfileSection().getByLabelText('Nome de apresentação'), { target: { value: 'Ana' } })
+    fireEvent.change(basicProfileSection().getByLabelText('Telefone de contacto'), { target: { value: '123' } })
+    fireEvent.change(basicProfileSection().getByLabelText('Zona aproximada'), { target: { value: 'Boavista' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'O cuidador autoriza guardar estes dados na sua conta' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar perfil e continuar' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Verifique os dados introduzidos')
+    expect(screen.getByRole('region', { name: 'Dados básicos do cuidador' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Contactos de emergência' })).not.toBeInTheDocument()
+
+    failureStatus = 403
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar perfil e continuar' }))
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Não tem permissão para alterar este perfil')
+    })
+    expect(calls.filter((call) => call.method === 'POST' && call.url === '/api/v1/caregivers')).toHaveLength(2)
+  })
+
+  it('does not expose assisted setup to anonymous users or non-caregiver roles', async () => {
+    window.history.replaceState({}, '', '/#/configuracao-acompanhada')
+    render(<App />)
+    await waitFor(() => {
+      expect(within(document.getElementById('view-assisted-setup'))
+        .getByText('Inicie sessão com uma conta autorizada para aceder a esta ferramenta.')).toBeInTheDocument()
+    })
+    expect(document.querySelector('#view-assisted-setup input')).toBeNull()
+    cleanup()
+    window.history.replaceState({}, '', '/')
+
+    global.fetch = vi.fn((url) => {
+      if (url === '/api/v1/auth/login') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ token: 'member-token', role: 'SUPPORT_MEMBER', permissions: [] })
+        })
+      }
+      if (url === '/api/v1/support-requests/assigned') {
+        return Promise.resolve({ ok: true, json: async () => [] })
+      }
+      return Promise.resolve({ ok: true, json: async () => services })
+    })
+
+    render(<App />)
+    await openLoginPage()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'rui@example.com' } })
+    fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+    await screen.findByRole('heading', { name: 'Pedidos para si' })
+
+    await act(async () => {
+      window.location.hash = '#/configuracao-acompanhada'
+    })
+    await waitFor(() => {
+      expect(within(document.getElementById('view-assisted-setup'))
+        .getByText('Inicie sessão com uma conta autorizada para aceder a esta ferramenta.')).toBeInTheDocument()
+    })
+    expect(document.querySelector('#view-assisted-setup input')).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Abrir configuração acompanhada' })).not.toBeInTheDocument()
+    expect(global.fetch.mock.calls.some(([url]) => url.startsWith('/api/v1/caregivers'))).toBe(false)
+  })
 })

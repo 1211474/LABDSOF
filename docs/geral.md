@@ -829,13 +829,13 @@ Stories are estimated with standard Fibonacci story points (1, 2, 3, 5, 8, 13) a
 | US23 | E6 | Set validity period | As a verified service provider, I want to set a validity period for my updates, so that outdated information expires automatically. | Should | 3 |
 | US24 | E6 | Correct or remove information | As a verified service provider, I want to correct or remove information I published, so that mistakes do not mislead caregivers. | Should | 3 |
 | US25 | E6 | Audit history of changes | As a platform owner, I want an audit history of changes to service information, so that updates are traceable. | Could | 5 |
+| US27 | E1 | Set up the care profile on behalf of a caregiver | As a family member, I want to set up the care profile on behalf of a caregiver, so that they can use the platform with help. | Should | 3 |
 
 ## Release n (later)
 
 | ID | Epic | Title | User Story Description | Priority (MoSCoW) | Estimate (Pts) |
 | ---| ---| ---| ---| ---| --- |
 | US26 | E1 | Grant a family member access to a care profile | As a caregiver with low digital literacy, I want to give a family member access to my care profile, so that they can help me use the platform. | Won't (this time) | 5 |
-| US27 | E1 | Set up the care profile on behalf of a caregiver | As a family member, I want to set up the care profile on behalf of a caregiver, so that they can use the platform with help. | Won't (this time) | 3 |
 | US28 | E4 | Submit a community report | As a caregiver, I want to submit a report about a service (e.g., it is closed today), so that other caregivers are warned. | Won't (this time) | 5 |
 | US29 | E4 | Show community reports separate from Official | As a caregiver, I want community reports clearly separated from official provider information, so that I can use both without confusing them. | Won't (this time) | 3 |
 | US30 | E5 | Send to several people | As a caregiver, I want to send a support request to several people, so that I have a better chance of getting help. | Won't (this time) | 5 |
@@ -1140,14 +1140,74 @@ When it is displayed,
 Then it must not expose secrets or unnecessary sensitive user information.
 ```
 
+### US27: Set up the care profile on behalf of a caregiver
+
+Scope note (draft for team review): US27 delivers **assisted setup in the caregiver's own authenticated session** — a family member guides or operates the UI next to the caregiver. It does **not** grant cross-account access or delegation (that remains US26, out of scope).
+
+```gherkin
+Given a caregiver is signed in with a CAREGIVER account
+When they open the assisted setup page from the dashboard or from "A minha rede" (or navigate directly to #/configuracao-acompanhada)
+Then the platform must show a 3-step guided flow (basic profile, emergency contacts, review and finish) indicating the authenticated caregiver account email
+And every interactive control must meet the accessible mobile-first rules (large touch targets, high contrast, labels in Portuguese).
+
+Given the assisted setup wizard is on step 1 and a profile already exists for the signed-in caregiver
+When the profile finishes loading and the user has not edited the fields yet
+Then the form must pre-fill display name, phone number and coarse location from the caregiver's own profile
+And fields already edited by the user must not be overwritten by a late-loading response.
+
+Given the user has filled display name, phone number and coarse location (neighbourhood or parish only) on step 1
+But has not confirmed the caregiver consent checkbox ("O cuidador autoriza guardar estes dados na sua conta")
+When they try to save the basic profile
+Then the wizard must not call the API
+And it must show a clear pt-PT message asking to confirm the caregiver's authorization.
+
+Given the caregiver's consent checkbox is confirmed and the basic profile fields are valid
+When the user submits step 1 without an existing profile
+Then the platform must create the profile with POST /api/v1/caregivers using the session JWT
+And if the API answers 409 Conflict (profile created meanwhile), the wizard must reload GET /api/v1/caregivers/me and update it with PATCH.
+
+Given the caregiver already has a basic profile and confirms consent with changed fields
+When the user submits step 1
+Then the platform must update the profile with PATCH /api/v1/caregivers/{caregiverId} for the authenticated caregiver's own id
+And coarse location must be limited to a neighbourhood or parish (never a street address, clinical notes or medical data).
+
+Given step 1 has been saved successfully
+When step 2 is shown
+Then the user can add emergency contacts with display name and phone number (required) and optional relationship and email
+And each add or remove must be persisted immediately through the caregiver's own emergency-contact endpoints
+And each listed contact must offer a prominent call action ("Ligar") and a remove action
+And "Continuar para revisão" must stay disabled until at least one emergency contact is saved.
+
+Given at least one emergency contact is saved
+When the user opens step 3 ("Rever e concluir")
+Then the wizard must show a summary of the saved display name, phone number, coarse location and emergency contacts
+And choosing "Concluir configuração" must return to the caregiver dashboard (#/inicio) with the updated coarse location and emergency contacts already available to call or request support.
+
+Given an API request during the wizard fails with 400, 401, 403 or a network/server error
+When the failure is handled
+Then the wizard must stay on the current step, keep the entered values and show a clear pt-PT message in an alert (branching on HTTP status, not on missing error detail fields)
+And it must never show a success message or review summary for data that was not saved.
+
+Given an anonymous visitor or an authenticated user with role PROVIDER, SUPPORT_MEMBER or PLATFORM_ADMIN opens #/configuracao-acompanhada
+When the view renders
+Then no assisted setup form or caregiver data is shown and a sign-in / unauthorized access prompt is displayed
+And calls without a valid token to /api/v1/caregivers* must be rejected with 401 by the backend
+And calls with a non-CAREGIVER token to /api/v1/caregivers* must be rejected with 403 by the backend.
+
+Given an authenticated caregiver (helper or not) attempts to create, read or modify another caregiver's profile or emergency contacts
+When the request targets another caregiver's identifier
+Then the backend must reject it as unauthorized (403 or scoped lookup failure)
+And US27 must never grant cross-account permissions, shared tokens or a new delegated-access role (US26 remains out of scope).
+```
+
 # Release Plan
 The release plan follows the story map. **Allocation of stories to the actual sprints is still to be agreed by the team** (it depends on estimates and on the assignment's sprint requirements). The team consists of 4 members (Manuel Sá - PM/DEV, Carlos Lopes - SM/DEV, Filipe Magalhães - BA/DEV, Guilherme Rodrigues - QA/DEV).
 
 | Release | Goal | Stories |
 | ---| ---| --- |
 | Release 1: Walking skeleton | Thinnest end-to-end version: a caregiver logs in, finds a service (standard or AI search), checks it and calls, and sends a support request; a verified provider updates status. | US01–US16 + cross-cutting (US33–US40): 97 pts |
-| Release 2 | Extend the skeleton: dashboard, filters, expiry warnings, request responses and status, provider validity, correction and audit. | US17–US25: 30 pts |
-| Release n (later) | Later ideas: delegated setup, community reports, multi-recipient requests, closure notifications. | US26–US32: 29 pts |
+| Release 2 | Extend the skeleton: dashboard, filters, expiry warnings, request responses and status, provider validity, correction and audit, assisted caregiver profile setup. | US17–US25, US27: 33 pts |
+| Release n (later) | Later ideas: cross-account family access delegation (US26), community reports, multi-recipient requests, closure notifications. | US26, US28–US32: 26 pts |
 
 The initial release focuses on an urban pilot deployment (e.g., Porto / Campanhã / Boavista) to validate core assumptions with informal caregivers and local service providers.
 

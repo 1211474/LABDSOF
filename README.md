@@ -79,12 +79,13 @@ directly without server-side route rewrites:
 | Service directory | `http://localhost:5173/#/servicos` |
 | Plain-language assistant | `http://localhost:5173/#/assistente` |
 | Caregiver network and support requests | `http://localhost:5173/#/rede` |
+| Assisted care profile setup (in the caregiver's session) | `http://localhost:5173/#/configuracao-acompanhada` |
 | Requests received by a support member | `http://localhost:5173/#/pedidos` |
 | Provider service management | `http://localhost:5173/#/prestador` |
 | Organisation administration | `http://localhost:5173/#/administracao` |
 | Sign in | `http://localhost:5173/#/login` |
 
-The dashboard, network, requests, provider and administration pages require the matching signed-in role. These
+The dashboard, assisted setup, network, requests, provider and administration pages require the matching signed-in role. These
 links only control navigation; the backend remains authoritative for authentication and access.
 
 ## Standard service search (US05)
@@ -190,6 +191,32 @@ in the zone saved in their profile (or in all zones if there is no profile) and 
 results. Their emergency contacts are shown on the same page as call links. If a search finds
 nothing or fails, the results area shows those contacts again; an empty zone search also offers the
 same search in all zones.
+
+## Assisted care profile setup (US27)
+
+A family member can help a caregiver set up their profile and initial emergency contacts **inside the
+caregiver's own signed-in session**, at `#/configuracao-acompanhada` (linked from the caregiver
+dashboard and from `A minha rede`). This is assisted onboarding, not cross-account delegation (US26).
+
+The guided flow has three steps, all using the existing caregiver-only endpoints:
+
+1. **Perfil básico:** display name, phone number and coarse location (neighbourhood/parish, never an exact
+   address). Saving requires ticking the caregiver consent checkbox and calls `POST /api/v1/caregivers`
+   (or `PATCH /api/v1/caregivers/{id}` when a profile already exists; `409` on create falls back to
+   reloading `/me` and updating). Once saved, the wizard never overwrites later edits with stale loads.
+2. **Contactos de emergência:** add or remove emergency contacts (`displayName` and `phoneNumber`
+   required; `relationship` and `email` optional). Each change is persisted immediately via
+   `POST`/`DELETE /api/v1/caregivers/{id}/emergency-contacts[/{contactId}]`. Saving an `email` matching a
+   `SUPPORT_MEMBER` account lets that person answer support requests later (US21). At least one saved
+   contact is required before continuing to review. Each contact shows a `Ligar` (`tel:`) link.
+3. **Rever e concluir:** summary of the data already saved and a reminder to confirm with the caregiver
+   before handing over the session on a shared device. Finishing returns to `#/inicio` with the updated
+   location and contacts ready for support requests.
+
+No backend endpoint, role or schema changes were needed: the backend keeps enforcing `CAREGIVER` role
+(`403` for other roles) and ownership of the profile and emergency contacts (`403` for another
+caregiver's id), and `401` without a token. Anonymous or non-caregiver visitors to the URL only see the
+access prompt, and API errors are shown in Portuguese without discarding entered fields.
 
 ## Create a support request (US12)
 
