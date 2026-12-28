@@ -79,11 +79,12 @@ directly without server-side route rewrites:
 | Service directory | `http://localhost:5173/#/servicos` |
 | Plain-language assistant | `http://localhost:5173/#/assistente` |
 | Caregiver network and support requests | `http://localhost:5173/#/rede` |
+| Requests received by a support member | `http://localhost:5173/#/pedidos` |
 | Provider service management | `http://localhost:5173/#/prestador` |
 | Organisation administration | `http://localhost:5173/#/administracao` |
 | Sign in | `http://localhost:5173/#/login` |
 
-The dashboard, network, provider and administration pages require the matching signed-in role. These
+The dashboard, network, requests, provider and administration pages require the matching signed-in role. These
 links only control navigation; the backend remains authoritative for authentication and access.
 
 ## Standard service search (US05)
@@ -335,6 +336,21 @@ Actions** (or in the `staging`/`production` environments) if a deployed instance
 Gemini. Do the same for `POSTGRES_PASSWORD` and any other deployment credential; the passwords in
 `docker-compose.yml` and `.env.example` are local-development defaults only. If a key is ever
 exposed, revoke and rotate it in Google AI Studio immediately.
+
+## Accept or decline a support request (US21)
+
+People in a caregiver's support network answer with their own `SUPPORT_MEMBER` account. A request is
+assigned to the account whose email matches the optional `email` the caregiver saved on the contact.
+Without a matching email, the contact is still notified but cannot answer in the platform.
+
+- `GET /api/v1/support-requests/assigned` lists the requests assigned to the signed-in support
+  member. It exposes only the caregiver's display name, the task, the coarse zone and the time.
+- `PATCH /api/v1/support-requests/{id}/status` with `{"status":"ACCEPTED"}` or
+  `{"status":"DECLINED"}` records the answer, who gave it and when. Any other signed-in user gets
+  `403`. An answer is final: repeating it is harmless, changing it returns `409`.
+
+There is no sign-up yet, for any role. For local demos, the migrations create `rui@example.com` as a
+support member, with the same demo password as the other demo accounts.
 
 ## Support-request notifications (US14)
 

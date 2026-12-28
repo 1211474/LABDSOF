@@ -112,7 +112,8 @@ public class CareProfileService {
                 caregiver,
                 request.displayName().trim(),
                 request.phoneNumber().trim(),
-                trimOrNull(request.relationship())
+                trimOrNull(request.relationship()),
+                trimOrNull(request.email())
         ));
         return EmergencyContactResponse.from(contact);
     }
@@ -126,7 +127,8 @@ public class CareProfileService {
     ) {
         Caregiver caregiver = ownedCaregiver(email, caregiverId);
         EmergencyContact contact = ownedEmergencyContact(caregiver, contactId);
-        contact.update(request.displayName().trim(), request.phoneNumber().trim(), trimOrNull(request.relationship()));
+        contact.update(request.displayName().trim(), request.phoneNumber().trim(), trimOrNull(request.relationship()),
+                trimOrNull(request.email()));
         return EmergencyContactResponse.from(contact);
     }
 
