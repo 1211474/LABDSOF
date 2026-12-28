@@ -46,6 +46,11 @@ public class SupportRequestController {
         return supportRequestService.create(authentication.getName(), request);
     }
 
+    @GetMapping
+    public List<SupportRequestResponse> list(Authentication authentication) {
+        return supportRequestService.listForCaregiver(authentication.getName());
+    }
+
     @GetMapping("/assigned")
     @PreAuthorize("hasRole('SUPPORT_MEMBER')")
     public List<AssignedSupportRequestResponse> getAssigned(Authentication authentication) {

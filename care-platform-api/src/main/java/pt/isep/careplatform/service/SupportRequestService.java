@@ -17,6 +17,7 @@ import pt.isep.careplatform.repository.SupportRequestRepository;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -78,9 +79,23 @@ public class SupportRequestService {
                 .findByIdAndCaregiver_User_EmailIgnoreCase(id, email)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Pedido de apoio não encontrado"));
 
+        return toResponse(request);
+    }
+
+    @Transactional(readOnly = true)
+    public List<SupportRequestResponse> listForCaregiver(String email) {
+        Caregiver caregiver = caregiverRepository.findByUser_EmailIgnoreCase(email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Perfil de cuidador não encontrado"));
+
+        return supportRequestRepository.findByCaregiver_IdOrderByCreatedAtDesc(caregiver.getId())
+                .stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    private SupportRequestResponse toResponse(SupportRequest request) {
         NotificationOutbox outbox = outboxRepository.findBySupportRequest_Id(request.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Notificação do pedido não encontrada"));
-
         return SupportRequestResponse.from(request, outbox);
     }
 

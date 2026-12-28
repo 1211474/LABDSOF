@@ -4,6 +4,7 @@ import {
   askNavigator,
   createSupportRequest,
   fetchAdminOrganisations,
+  fetchSupportRequests,
   fetchAdminProviders,
   setOrganisationVerification,
   updateOrganisationDetails
@@ -92,6 +93,41 @@ describe('authenticated API requests', () => {
       })
 
       await expect(createSupportRequest({})).rejects.toThrow('Contacto de apoio não encontrado')
+    })
+  })
+
+  describe('fetchSupportRequests', () => {
+    afterEach(() => {
+      vi.restoreAllMocks()
+      window.localStorage.clear()
+    })
+
+    it('loads the authenticated caregiver support requests with their latest status', async () => {
+      window.localStorage.setItem('carebnb.token', 'caregiver-token')
+      const requests = [{
+        id: 'request-1',
+        status: 'ACCEPTED',
+        notification: { status: 'SENT', attempts: 1 }
+      }]
+      global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => requests })
+
+      await expect(fetchSupportRequests()).resolves.toEqual(requests)
+      expect(global.fetch).toHaveBeenCalledWith('/api/v1/support-requests', {
+        headers: { Authorization: 'Bearer caregiver-token' }
+      })
+    })
+
+    it('surfaces authorization errors when requests for another caregiver are requested', async () => {
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 404,
+        json: async () => ({ detail: 'Pedido de apoio não encontrado' })
+      })
+
+      await expect(fetchSupportRequests()).rejects.toMatchObject({
+        message: 'Pedido de apoio não encontrado',
+        status: 404
+      })
     })
   })
 

@@ -16,6 +16,7 @@ import {
   fetchSupportRequest,
   fetchServices,
   fetchProviderServices,
+  fetchSupportRequests,
   login,
   removeCareRecipient,
   removeEmergencyContact,
@@ -89,13 +90,14 @@ const SUPPORT_TASK_CATEGORIES = [
 ]
 
 const SUPPORT_TASK_LABELS = Object.fromEntries(SUPPORT_TASK_CATEGORIES)
+const SUPPORT_TASK_CATEGORY_LABELS = SUPPORT_TASK_LABELS
 
 const SUPPORT_REQUEST_STATUS_LABELS = {
-  ACCEPTED: 'Pedido aceite',
-  DECLINED: 'Pedido recusado',
   CREATED: 'Pedido criado',
   NOTIFIED: 'Contacto notificado',
-  NOTIFICATION_FAILED: 'Notificação não enviada'
+  NOTIFICATION_FAILED: 'Notificação não enviada',
+  ACCEPTED: 'Aceite',
+  DECLINED: 'Recusado'
 }
 
 const QUICK_SERVICE_FILTERS = [
@@ -136,6 +138,18 @@ const NOTIFICATION_STATUS_LABELS = {
 function formatLocalDateTime(value) {
   const localDate = new Date(value.getTime() - value.getTimezoneOffset() * 60_000)
   return localDate.toISOString().slice(0, 16)
+}
+
+function formatRequestDate(value) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleString('pt-PT', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  })
 }
 
 function formatDate(value) {
@@ -622,6 +636,9 @@ export default function App() {
   const [supportRequestLoading, setSupportRequestLoading] = useState(false)
   const [supportRequestError, setSupportRequestError] = useState('')
   const [supportRequestResult, setSupportRequestResult] = useState(null)
+  const [supportRequests, setSupportRequests] = useState([])
+  const [supportRequestsStatus, setSupportRequestsStatus] = useState('loading')
+  const [supportRequestsError, setSupportRequestsError] = useState('')
   const [services, setServices] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -680,6 +697,11 @@ export default function App() {
     document.title = `${TOOL_TITLES[activeView]} | CareBnB`
   }, [activeView])
 
+  useEffect(() => {
+    if (authUser?.role !== 'CAREGIVER' || activeView !== 'dashboard') return
+    void loadSupportRequests()
+  }, [activeView, authUser?.role])
+
   function navigateToView(view) {
     const hash = `#${TOOL_ROUTES[view] ?? TOOL_ROUTES.services}`
     if (window.location.hash === hash) {
@@ -731,7 +753,10 @@ export default function App() {
         if (viewFromHash(window.location.hash) === 'login') {
           navigateToView(viewForRole(user.role))
         }
-        if (user.role === 'CAREGIVER') void loadCareProfile()
+        if (user.role === 'CAREGIVER') {
+          void loadCareProfile()
+          void loadSupportRequests()
+        }
       })
       .catch(() => {
         window.localStorage.removeItem('carebnb.token')
@@ -818,6 +843,20 @@ export default function App() {
     }
   }, [authUser?.role])
 
+  async function loadSupportRequests() {
+    setSupportRequestsStatus('loading')
+    setSupportRequestsError('')
+    try {
+      const requests = await fetchSupportRequests()
+      setSupportRequests(requests)
+      setSupportRequestsStatus('ready')
+    } catch (requestError) {
+      setSupportRequests([])
+      setSupportRequestsStatus('error')
+      setSupportRequestsError(requestError.message)
+    }
+  }
+
   async function loadCareProfile() {
     setCareProfileStatus('loading')
     setProfileError('')
@@ -850,7 +889,10 @@ export default function App() {
       window.localStorage.setItem('carebnb.token', result.token)
       setAuthUser({ email: email.trim(), role: result.role, permissions: result.permissions ?? [] })
       navigateToView(viewForRole(result.role))
-      if (result.role === 'CAREGIVER') void loadCareProfile()
+      if (result.role === 'CAREGIVER') {
+        void loadCareProfile()
+        void loadSupportRequests()
+      }
       setPassword('')
     } catch (requestError) {
       setAuthError(requestError.message)
@@ -873,6 +915,7 @@ export default function App() {
         neededAt: new Date(supportNeededAt).toISOString()
       })
       setSupportRequestResult(request)
+      setSupportRequests((current) => [request, ...current.filter((item) => item.id !== request.id)])
       setSupportNeededAt('')
     } catch (requestError) {
       setSupportRequestError(requestError.message)
@@ -911,6 +954,9 @@ export default function App() {
     setSupportContactId('')
     setSupportRequestError('')
     setSupportRequestResult(null)
+    setSupportRequests([])
+    setSupportRequestsStatus('loading')
+    setSupportRequestsError('')
     // Shortcuts copy the caregiver's zone into the public search, so clear it too.
     setType('')
     setLocation('')
@@ -1538,6 +1584,61 @@ export default function App() {
           >
             Gerir contactos e pedir apoio
           </a>
+        </section>
+
+        <section className="mb-8 rounded-2xl border-2 border-amber-800 bg-amber-50 p-5" aria-labelledby="dashboard-requests-title">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 id="dashboard-requests-title" className="text-2xl font-bold">Os meus pedidos de apoio</h2>
+            <button
+              className="min-h-12 rounded-xl border-2 border-amber-800 bg-white px-5 py-2 font-bold hover:bg-amber-100"
+              onClick={() => {
+                if (authUser?.role === 'CAREGIVER') void loadSupportRequests()
+              }}
+              type="button"
+            >
+              Atualizar estado
+            </button>
+          </div>
+          {supportRequestsStatus === 'loading' ? (
+            <p className="mt-3" role="status">A carregar os seus pedidos...</p>
+          ) : supportRequestsStatus === 'error' ? (
+            <div className="mt-3" role="alert">
+              <p className="font-semibold text-red-950">{supportRequestsError || 'Não foi possível carregar os seus pedidos.'}</p>
+              <button
+                className="mt-2 min-h-12 rounded-xl border-2 border-slate-700 bg-white px-5 py-3 font-bold"
+                onClick={() => void loadSupportRequests()}
+                type="button"
+              >
+                Tentar novamente
+              </button>
+            </div>
+          ) : supportRequests.length ? (
+            <ul className="mt-3 space-y-3">
+              {supportRequests.map((request) => (
+                <li key={request.id} className="rounded-xl border-2 border-amber-200 bg-white p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="font-bold">
+                        {SUPPORT_TASK_CATEGORY_LABELS[request.taskCategory] ?? request.taskCategory}
+                      </p>
+                      <p className="text-sm text-slate-700">
+                        {request.coarseLocation}
+                        {request.neededAt ? ` · ${formatRequestDate(request.neededAt)}` : ''}
+                      </p>
+                    </div>
+                    <span className="rounded-lg border-2 border-emerald-700 bg-emerald-100 px-3 py-1 font-bold text-emerald-950">
+                      {SUPPORT_REQUEST_STATUS_LABELS[request.status] ?? request.status}
+                    </span>
+                  </div>
+                  <p className="mt-2 text-sm text-slate-700">
+                    {NOTIFICATION_STATUS_LABELS[request.notification?.status] ?? 'Estado da notificação desconhecido.'}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-3">Ainda não tem pedidos de apoio registados.</p>
+          )}
         </section>
         </>
       ) : (
@@ -2168,8 +2269,11 @@ export default function App() {
               {supportRequestResult ? (
                 <div className="mt-4 rounded-xl border-2 border-emerald-700 bg-white p-4" role="status">
                   <p className="font-bold">
-                    Pedido registado. Estado: {SUPPORT_REQUEST_STATUS_LABELS[supportRequestResult.status]
-                      ?? supportRequestResult.status}.
+                    Pedido registado. Estado: {supportRequestResult.status === 'ACCEPTED'
+                      ? 'Pedido aceite'
+                      : supportRequestResult.status === 'DECLINED'
+                        ? 'Pedido recusado'
+                        : SUPPORT_REQUEST_STATUS_LABELS[supportRequestResult.status] ?? supportRequestResult.status}.
                   </p>
                   <p className="mt-1">
                     {NOTIFICATION_STATUS_LABELS[supportRequestResult.notification?.status]

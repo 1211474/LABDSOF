@@ -20,4 +20,6 @@ public interface SupportRequestRepository extends JpaRepository<SupportRequest, 
     /** Locked so that the notification worker cannot change the request while it is being answered. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<SupportRequest> findWithLockById(UUID id);
+
+    List<SupportRequest> findByCaregiver_IdOrderByCreatedAtDesc(UUID caregiverId);
 }

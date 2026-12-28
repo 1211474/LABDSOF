@@ -142,4 +142,12 @@ public class SupportRequest {
             this.status = SupportRequestStatus.NOTIFICATION_FAILED;
         }
     }
+
+    public void markAccepted() {
+        this.status = SupportRequestStatus.ACCEPTED;
+    }
+
+    public void markDeclined() {
+        this.status = SupportRequestStatus.DECLINED;
+    }
 }
