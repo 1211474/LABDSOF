@@ -22,7 +22,7 @@ public record SupportRequestResponse(
     public static SupportRequestResponse from(SupportRequest request, NotificationOutbox outbox) {
         return new SupportRequestResponse(
                 request.getId(),
-                request.getRecipientContact().getId(),
+                request.getRecipientContact() == null ? null : request.getRecipientContact().getId(),
                 request.getTaskCategory(),
                 request.getCoarseLocation(),
                 request.getNeededAt(),

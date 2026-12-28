@@ -1109,7 +1109,7 @@ export default function App() {
   }
 
   async function handleRemoveContact(contactId) {
-    if (!window.confirm('Remover este contacto de emergência?')) return
+    if (!window.confirm('Remover este contacto de emergência? Os pedidos que ainda não lhe foram enviados são cancelados.')) return
     setContactError('')
     setContactSuccess('')
     try {
@@ -1123,6 +1123,7 @@ export default function App() {
       }
       if (editingContactId === contactId) resetContactForm()
       setContactSuccess('Contacto de emergência removido.')
+      void loadSupportRequests()
     } catch (requestError) {
       setContactError(requestError.message)
     }
