@@ -70,6 +70,53 @@ const dashboardProfile = {
   }]
 }
 
+function makeSupportRequest(id, status, notificationStatus = 'SENT') {
+  return {
+    id,
+    taskCategory: 'PHARMACY_PICKUP',
+    coarseLocation: 'Boavista',
+    neededAt: '2026-12-30T10:00:00Z',
+    status,
+    notification: { status: notificationStatus, attempts: notificationStatus === 'SENT' ? 1 : 0 }
+  }
+}
+
+function setupCaregiverRequestsFetch(initialRequests, onCancel) {
+  let requests = initialRequests
+  const patchCalls = []
+  global.fetch = vi.fn((url, options = {}) => {
+    if (url === '/api/v1/auth/login') {
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ token: 'caregiver-token', role: 'CAREGIVER', permissions: [] })
+      })
+    }
+    if (url === '/api/v1/caregivers/me') {
+      return Promise.resolve({ ok: true, json: async () => dashboardProfile })
+    }
+    if (url === '/api/v1/support-requests' && (!options.method || options.method === 'GET')) {
+      return Promise.resolve({ ok: true, json: async () => requests })
+    }
+    if (options.method === 'PATCH' && url.endsWith('/cancel')) {
+      patchCalls.push([url, options.headers.Authorization])
+      const result = onCancel(url, requests)
+      if (result.nextRequests) requests = result.nextRequests
+      return Promise.resolve(result.response)
+    }
+    return Promise.resolve({ ok: true, json: async () => services })
+  })
+  return { patchCalls }
+}
+
+async function loginAsCaregiverToDashboard() {
+  render(<App />)
+  await openLoginPage()
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@example.com' } })
+  fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+  await screen.findByRole('heading', { name: 'Do que precisa agora?' })
+}
+
 async function openAssistantPage() {
   fireEvent.click(screen.getByRole('link', { name: 'Assistente' }))
   await screen.findByRole('heading', { name: 'Assistente de navegação' })
@@ -662,6 +709,163 @@ describe('App', () => {
 
     expect(await screen.findByText('Recusado')).toBeInTheDocument()
     expect(screen.queryByText('Pedido criado')).not.toBeInTheDocument()
+  })
+
+  it('cancels an open support request after confirmation and updates status and labels', async () => {
+    const original = makeSupportRequest('request-1', 'NOTIFIED')
+    const { patchCalls } = setupCaregiverRequestsFetch([original], () => ({
+      response: {
+        ok: true,
+        json: async () => makeSupportRequest('request-1', 'CANCELLED', 'CANCELLED')
+      }
+    }))
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+
+    await loginAsCaregiverToDashboard()
+    const section = screen.getByRole('region', { name: 'Os meus pedidos de apoio' })
+    expect(await within(section).findByText('Contacto notificado')).toBeInTheDocument()
+
+    fireEvent.click(within(section).getByRole('button', { name: 'Cancelar pedido' }))
+
+    expect(confirm).toHaveBeenCalledWith('Cancelar este pedido de apoio?')
+    expect(patchCalls).toEqual([
+      ['/api/v1/support-requests/request-1/cancel', 'Bearer caregiver-token']
+    ])
+    expect(await within(section).findByText('Cancelado')).toBeInTheDocument()
+    expect(within(section).getByText('Notificação cancelada')).toBeInTheDocument()
+    expect(within(section).queryByText('Contacto notificado')).not.toBeInTheDocument()
+    expect(within(section).queryByRole('button', { name: 'Cancelar pedido' })).not.toBeInTheDocument()
+    expect(within(section).getByRole('status')).toHaveTextContent(
+      'Pedido cancelado. Quem foi contactado será notificado.'
+    )
+  })
+
+  it('does not call the cancel endpoint when confirmation is dismissed', async () => {
+    const original = makeSupportRequest('request-1', 'CREATED', 'PENDING')
+    const { patchCalls } = setupCaregiverRequestsFetch([original], () => ({
+      response: { ok: true, json: async () => makeSupportRequest('request-1', 'CANCELLED') }
+    }))
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+
+    await loginAsCaregiverToDashboard()
+    const section = screen.getByRole('region', { name: 'Os meus pedidos de apoio' })
+    await within(section).findByText('Pedido criado')
+
+    fireEvent.click(within(section).getByRole('button', { name: 'Cancelar pedido' }))
+
+    expect(patchCalls).toHaveLength(0)
+    expect(within(section).getByText('Pedido criado')).toBeInTheDocument()
+  })
+
+  it('only offers cancellation on OPEN or ACCEPTED requests and labels terminal states', async () => {
+    const items = [
+      makeSupportRequest('r-accepted', 'ACCEPTED'),
+      makeSupportRequest('r-declined', 'DECLINED'),
+      makeSupportRequest('r-cancelled', 'CANCELLED'),
+      makeSupportRequest('r-expired', 'EXPIRED')
+    ]
+    setupCaregiverRequestsFetch(items, () => ({ response: { ok: false, status: 500, json: async () => ({}) } }))
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+
+    await loginAsCaregiverToDashboard()
+    const section = screen.getByRole('region', { name: 'Os meus pedidos de apoio' })
+    await within(section).findByText('Aceite')
+
+    expect(within(section).getByText('Recusado')).toBeInTheDocument()
+    expect(within(section).getByText('Cancelado')).toBeInTheDocument()
+    expect(within(section).getByText('Expirado')).toBeInTheDocument()
+    expect(within(section).getAllByRole('button', { name: 'Cancelar pedido' })).toHaveLength(1)
+
+    fireEvent.click(within(section).getByRole('button', { name: 'Cancelar pedido' }))
+    expect(confirm).toHaveBeenCalledWith(
+      'Cancelar este pedido já aceite? A pessoa voluntária será notificada do cancelamento.'
+    )
+  })
+
+  it('reloads the list and shows a conflict alert when the request can no longer be cancelled', async () => {
+    const original = makeSupportRequest('request-1', 'CREATED', 'PENDING')
+    const { patchCalls } = setupCaregiverRequestsFetch([original], (_url, current) => ({
+      response: { ok: false, status: 409, json: async () => ({}) },
+      nextRequests: current.map((item) => ({ ...item, status: 'EXPIRED' }))
+    }))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+
+    await loginAsCaregiverToDashboard()
+    const section = screen.getByRole('region', { name: 'Os meus pedidos de apoio' })
+    await within(section).findByText('Pedido criado')
+
+    fireEvent.click(within(section).getByRole('button', { name: 'Cancelar pedido' }))
+
+    expect(patchCalls).toHaveLength(1)
+    expect(await within(section).findByRole('alert')).toHaveTextContent(
+      'Este pedido já não pode ser cancelado porque o seu estado mudou. A lista foi atualizada.'
+    )
+    expect(await within(section).findByText('Expirado')).toBeInTheDocument()
+    expect(within(section).queryByRole('button', { name: 'Cancelar pedido' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [401, 'A sua sessão não permite cancelar este pedido. Inicie sessão novamente como cuidador.'],
+    [403, 'A sua sessão não permite cancelar este pedido. Inicie sessão novamente como cuidador.'],
+    [404, 'Pedido de apoio não encontrado.'],
+    [500, 'Não foi possível cancelar o pedido de apoio. Tente novamente.']
+  ])('branches cancel error alert by HTTP status %i', async (httpStatus, expectedMessage) => {
+    const original = makeSupportRequest('request-1', 'CREATED', 'PENDING')
+    setupCaregiverRequestsFetch([original], () => ({
+      response: { ok: false, status: httpStatus, json: async () => ({ detail: 'server text' }) }
+    }))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+
+    await loginAsCaregiverToDashboard()
+    const section = screen.getByRole('region', { name: 'Os meus pedidos de apoio' })
+    await within(section).findByText('Pedido criado')
+
+    fireEvent.click(within(section).getByRole('button', { name: 'Cancelar pedido' }))
+
+    expect(await within(section).findByRole('alert')).toHaveTextContent(expectedMessage)
+    expect(within(section).getByRole('button', { name: 'Cancelar pedido' })).toBeEnabled()
+    expect(within(section).getByText('Pedido criado')).toBeInTheDocument()
+  })
+
+  it('removes a cancelled request from the support member inbox after a concurrent cancellation', async () => {
+    let assigned = [{
+      id: 'request-1',
+      status: 'NOTIFIED',
+      caregiverName: 'Ana',
+      taskCategory: 'PHARMACY_PICKUP',
+      coarseLocation: 'Boavista',
+      neededAt: '2026-12-30T10:00:00Z',
+      respondedAt: null
+    }]
+    global.fetch = vi.fn((url, options = {}) => {
+      if (url === '/api/v1/auth/login') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ token: 'member-token', role: 'SUPPORT_MEMBER', permissions: [] })
+        })
+      }
+      if (url === '/api/v1/support-requests/assigned') {
+        return Promise.resolve({ ok: true, json: async () => assigned })
+      }
+      if (url === '/api/v1/support-requests/request-1/status' && options.method === 'PATCH') {
+        assigned = []
+        return Promise.resolve({ ok: false, status: 409, json: async () => ({}) })
+      }
+      return Promise.resolve({ ok: true, json: async () => services })
+    })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+
+    render(<App />)
+    await openLoginPage()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'rui@example.com' } })
+    fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+
+    const accept = await screen.findByRole('button', { name: 'Aceitar' })
+    fireEvent.click(accept)
+
+    expect(await screen.findByText('Não tem pedidos de apoio.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Aceitar' })).not.toBeInTheDocument()
   })
 
   it('offers all zones and emergency contacts when a shortcut finds nothing', async () => {

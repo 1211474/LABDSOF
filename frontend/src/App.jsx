@@ -5,6 +5,7 @@ import {
   answerSupportRequest,
   assignProviderOrganisation,
   askNavigator,
+  cancelSupportRequest,
   createCaregiverProfile,
   createSupportRequest,
   fetchCaregiverProfile,
@@ -97,8 +98,17 @@ const SUPPORT_REQUEST_STATUS_LABELS = {
   NOTIFIED: 'Contacto notificado',
   NOTIFICATION_FAILED: 'Notificação não enviada',
   ACCEPTED: 'Aceite',
-  DECLINED: 'Recusado'
+  DECLINED: 'Recusado',
+  CANCELLED: 'Cancelado',
+  EXPIRED: 'Expirado'
 }
+
+const CANCELLABLE_SUPPORT_REQUEST_STATUSES = [
+  'CREATED',
+  'NOTIFIED',
+  'NOTIFICATION_FAILED',
+  'ACCEPTED'
+]
 
 const QUICK_SERVICE_FILTERS = [
   ['PHARMACY', 'Farmácias'],
@@ -132,7 +142,8 @@ const NOTIFICATION_STATUS_LABELS = {
   PENDING: 'Notificação pendente',
   PROCESSING: 'Notificação a ser enviada',
   SENT: 'Notificação enviada',
-  PERMANENTLY_FAILED: 'Falha no envio da notificação'
+  PERMANENTLY_FAILED: 'Falha no envio da notificação',
+  CANCELLED: 'Notificação cancelada'
 }
 
 function formatLocalDateTime(value) {
@@ -639,6 +650,9 @@ export default function App() {
   const [supportRequests, setSupportRequests] = useState([])
   const [supportRequestsStatus, setSupportRequestsStatus] = useState('loading')
   const [supportRequestsError, setSupportRequestsError] = useState('')
+  const [cancellingSupportRequestId, setCancellingSupportRequestId] = useState(null)
+  const [supportRequestCancelError, setSupportRequestCancelError] = useState('')
+  const [supportRequestCancelMessage, setSupportRequestCancelMessage] = useState('')
   const [services, setServices] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -854,6 +868,35 @@ export default function App() {
       setSupportRequests([])
       setSupportRequestsStatus('error')
       setSupportRequestsError(requestError.message)
+    }
+  }
+
+  async function handleCancelSupportRequest(request) {
+    const question = request.status === 'ACCEPTED'
+      ? 'Cancelar este pedido já aceite? A pessoa voluntária será notificada do cancelamento.'
+      : 'Cancelar este pedido de apoio?'
+    if (!window.confirm(question)) return
+
+    setCancellingSupportRequestId(request.id)
+    setSupportRequestCancelError('')
+    setSupportRequestCancelMessage('')
+    try {
+      const updated = await cancelSupportRequest(request.id)
+      setSupportRequests((current) => current.map((item) => item.id === updated.id ? updated : item))
+      setSupportRequestCancelMessage('Pedido cancelado. Quem foi contactado será notificado.')
+    } catch (requestError) {
+      if (requestError.status === 409) {
+        await loadSupportRequests()
+        setSupportRequestCancelError('Este pedido já não pode ser cancelado porque o seu estado mudou. A lista foi atualizada.')
+      } else if (requestError.status === 401 || requestError.status === 403) {
+        setSupportRequestCancelError('A sua sessão não permite cancelar este pedido. Inicie sessão novamente como cuidador.')
+      } else if (requestError.status === 404) {
+        setSupportRequestCancelError('Pedido de apoio não encontrado.')
+      } else {
+        setSupportRequestCancelError('Não foi possível cancelar o pedido de apoio. Tente novamente.')
+      }
+    } finally {
+      setCancellingSupportRequestId(null)
     }
   }
 
@@ -1599,6 +1642,12 @@ export default function App() {
               Atualizar estado
             </button>
           </div>
+          {supportRequestCancelError ? (
+            <p className="mt-3 font-semibold text-red-950" role="alert">{supportRequestCancelError}</p>
+          ) : null}
+          {supportRequestCancelMessage ? (
+            <p className="mt-3 font-semibold text-emerald-950" role="status">{supportRequestCancelMessage}</p>
+          ) : null}
           {supportRequestsStatus === 'loading' ? (
             <p className="mt-3" role="status">A carregar os seus pedidos...</p>
           ) : supportRequestsStatus === 'error' ? (
@@ -1633,6 +1682,18 @@ export default function App() {
                   <p className="mt-2 text-sm text-slate-700">
                     {NOTIFICATION_STATUS_LABELS[request.notification?.status] ?? 'Estado da notificação desconhecido.'}
                   </p>
+                  {CANCELLABLE_SUPPORT_REQUEST_STATUSES.includes(request.status) ? (
+                    <div className="mt-3">
+                      <button
+                        className="min-h-12 rounded-xl border-2 border-red-800 bg-white px-5 py-2 font-bold text-red-900 hover:bg-red-50 disabled:opacity-60"
+                        disabled={cancellingSupportRequestId !== null}
+                        onClick={() => void handleCancelSupportRequest(request)}
+                        type="button"
+                      >
+                        {cancellingSupportRequestId === request.id ? 'A cancelar...' : 'Cancelar pedido'}
+                      </button>
+                    </div>
+                  ) : null}
                 </li>
               ))}
             </ul>

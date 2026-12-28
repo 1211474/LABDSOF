@@ -1,6 +1,7 @@
 package pt.isep.careplatform.repository;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import pt.isep.careplatform.entity.NotificationKind;
 import pt.isep.careplatform.entity.NotificationOutbox;
 import pt.isep.careplatform.entity.OutboxStatus;
 
@@ -13,5 +14,10 @@ public interface NotificationOutboxRepository extends JpaRepository<Notification
 
     List<NotificationOutbox> findByStatusAndNextAttemptAtLessThanEqual(OutboxStatus status, Instant now);
 
-    Optional<NotificationOutbox> findBySupportRequest_Id(UUID supportRequestId);
+    Optional<NotificationOutbox> findBySupportRequest_IdAndKind(UUID supportRequestId, NotificationKind kind);
+
+    List<NotificationOutbox> findBySupportRequest_IdAndKindAndStatus(
+            UUID supportRequestId, NotificationKind kind, OutboxStatus status);
+
+    boolean existsBySupportRequest_IdAndKind(UUID supportRequestId, NotificationKind kind);
 }

@@ -124,21 +124,45 @@ public class SupportRequest {
         return status == SupportRequestStatus.ACCEPTED || status == SupportRequestStatus.DECLINED;
     }
 
+    /** Unaccepted and still open for an answer ("OPEN" in the US50 acceptance criteria). */
+    public boolean isOpen() {
+        return status == SupportRequestStatus.CREATED
+                || status == SupportRequestStatus.NOTIFIED
+                || status == SupportRequestStatus.NOTIFICATION_FAILED;
+    }
+
+    public boolean isCancellable() {
+        return isOpen() || status == SupportRequestStatus.ACCEPTED;
+    }
+
+    public void cancel() {
+        if (!isCancellable() && status != SupportRequestStatus.CANCELLED) {
+            throw new IllegalStateException("Request in state " + status + " cannot be cancelled");
+        }
+        this.status = SupportRequestStatus.CANCELLED;
+    }
+
+    public void expire() {
+        if (isOpen()) {
+            this.status = SupportRequestStatus.EXPIRED;
+        }
+    }
+
     public void answer(SupportRequestStatus answer, User member, Instant now) {
         this.status = answer;
         this.respondedBy = member;
         this.respondedAt = now;
     }
 
-    /** A notification result that arrives after the answer must not hide that answer. */
+    /** A notification result that arrives late must not overwrite an answered or closed request. */
     public void markNotified() {
-        if (!isAnswered()) {
+        if (isOpen()) {
             this.status = SupportRequestStatus.NOTIFIED;
         }
     }
 
     public void markNotificationFailed() {
-        if (!isAnswered()) {
+        if (isOpen()) {
             this.status = SupportRequestStatus.NOTIFICATION_FAILED;
         }
     }

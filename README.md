@@ -352,6 +352,47 @@ Without a matching email, the contact is still notified but cannot answer in the
 There is no sign-up yet, for any role. For local demos, the migrations create `rui@example.com` as a
 support member, with the same demo password as the other demo accounts.
 
+## Cancel and expire support requests (US50)
+
+Caregivers can cancel requests from the dashboard (`#/inicio`, **"Os meus pedidos de apoio" → "Cancelar pedido"**)
+or via the API. New request statuses `CANCELLED` and `EXPIRED` appear as `Cancelado` and `Expirado` on the
+dashboard. In the acceptance criteria, **OPEN** means a request nobody has accepted yet — `CREATED`,
+`NOTIFIED` or `NOTIFICATION_FAILED` in `SupportRequestStatus`.
+
+- `PATCH /api/v1/support-requests/{id}/cancel` — `CAREGIVER` role only (`401` unauthenticated, `403` other
+  roles). The backend checks ownership by the authenticated caregiver's email: another caregiver's
+  request or an unknown id returns `404`.
+  - From `CREATED`, `NOTIFIED`, `NOTIFICATION_FAILED` or `ACCEPTED`, the status becomes `CANCELLED` and
+    returns `200` (`SupportRequestResponse`). Repeating the cancellation is idempotent: it still returns
+    `200`/`CANCELLED` and never enqueues a duplicate cancellation notification.
+  - `DECLINED` or `EXPIRED` requests cannot be cancelled (`409`).
+- **Cancellation notification (transactional outbox):** the `CANCELLED` status change and a
+  `notification_outbox` row with `kind = REQUEST_CANCELLED` are saved in the **same transaction**. The
+  notification is addressed to the request's recipient contact (the assigned volunteer's contact when
+  the request had been accepted) with coarse, non-sensitive details. Any initial `REQUEST_CREATED` outbox
+  row still `PENDING` is marked `CANCELLED` so an undelivered request is not sent after cancellation.
+  The existing outbox processor delivers the cancellation with bounded retries and the unique
+  `delivery_key` (derived deterministically from the request id), and never changes the request's status
+  to `NOTIFIED`/`NOTIFICATION_FAILED` for a cancellation notification. In `SupportRequestResponse`, the
+  `notification` field continues to report the initial (`REQUEST_CREATED`) outbox.
+- **Scheduled expiry:** `SupportRequestExpiryScheduler` runs `SupportRequestExpiryService` on a fixed
+  delay and uses the injected `Clock` to set `neededAt <= now` `OPEN` requests to `EXPIRED`, also
+  suppressing their still-`PENDING` initial notifications. `ACCEPTED` requests (and `DECLINED`/
+  `CANCELLED`/`EXPIRED`) are never expired.
+- **Inboxes and late answers:** `GET /api/v1/support-requests/assigned` excludes `CANCELLED`, `EXPIRED`,
+  and past-due unanswered requests (the latter already disappear even before the scheduled job runs).
+  Answering a cancelled, expired or past-due unanswered request via `PATCH /{id}/status` returns `409`,
+  and late outbox delivery results never overwrite `CANCELLED` or `EXPIRED`.
+
+Flyway migration `V18__support_request_cancel_expire.sql` adds `notification_outbox.kind`
+(`VARCHAR(30) NOT NULL DEFAULT 'REQUEST_CREATED'`) plus supporting indexes; status columns are already
+`VARCHAR`, so `CANCELLED`/`EXPIRED` need no column type change.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SUPPORT_REQUEST_EXPIRY_WORKER_ENABLED` | `true` | Enables the scheduled request-expiry job. |
+| `SUPPORT_REQUEST_EXPIRY_POLL_MS` | `60000` | Delay between expiry checks (milliseconds). |
+
 ## Support-request notifications (US14)
 
 Support requests are created with their notification outbox row in the same database transaction:
