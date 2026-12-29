@@ -7,6 +7,7 @@ import {
   askNavigator,
   createCaregiverProfile,
   createSupportRequest,
+  createVolunteerProfile,
   fetchCaregiverProfile,
   fetchAdminOrganisations,
   fetchAdminProviders,
@@ -17,6 +18,7 @@ import {
   fetchServices,
   fetchProviderServices,
   fetchSupportRequests,
+  fetchVolunteerProfile,
   login,
   removeCareRecipient,
   removeEmergencyContact,
@@ -25,7 +27,8 @@ import {
   updateCaregiverProfile,
   updateEmergencyContact,
   updateOrganisationDetails,
-  updateProviderServiceStatus
+  updateProviderServiceStatus,
+  updateVolunteerProfile
 } from './api'
 
 const SERVICE_TYPES = [
@@ -68,7 +71,46 @@ const ROLE_LABELS = {
   CAREGIVER: 'Cuidador informal',
   PROVIDER: 'Prestador',
   SUPPORT_MEMBER: 'Rede de apoio',
+  VOLUNTEER: 'Voluntário',
   PLATFORM_ADMIN: 'Administrador da plataforma'
+}
+
+const PORTUGAL_DISTRICTS = [
+  ['AVEIRO', 'Aveiro'],
+  ['BEJA', 'Beja'],
+  ['BRAGA', 'Braga'],
+  ['BRAGANCA', 'Bragança'],
+  ['CASTELO_BRANCO', 'Castelo Branco'],
+  ['COIMBRA', 'Coimbra'],
+  ['EVORA', 'Évora'],
+  ['FARO', 'Faro'],
+  ['GUARDA', 'Guarda'],
+  ['LEIRIA', 'Leiria'],
+  ['LISBOA', 'Lisboa'],
+  ['PORTALEGRE', 'Portalegre'],
+  ['PORTO', 'Porto'],
+  ['SANTAREM', 'Santarém'],
+  ['SETUBAL', 'Setúbal'],
+  ['VIANA_DO_CASTELO', 'Viana do Castelo'],
+  ['VILA_REAL', 'Vila Real'],
+  ['VISEU', 'Viseu'],
+  ['ACORES', 'Região Autónoma dos Açores'],
+  ['MADEIRA', 'Região Autónoma da Madeira']
+]
+
+const VOLUNTEER_SUPPORT_TYPES = [
+  ['COMPANIONSHIP', 'Companhia'],
+  ['TRANSPORT', 'Transporte'],
+  ['SHOPPING', 'Compras'],
+  ['PHARMACY_PICKUP', 'Recolha na farmácia'],
+  ['MEAL_PREPARATION', 'Preparação de refeições'],
+  ['OTHER_NON_MEDICAL', 'Outro apoio não médico']
+]
+
+const VOLUNTEER_VETTING_LABELS = {
+  PENDING: 'Validação pendente',
+  APPROVED: 'Voluntário validado',
+  REJECTED: 'Validação recusada'
 }
 
 const ACCESSIBILITY_TAGS = [
@@ -112,6 +154,7 @@ const TOOL_ROUTES = {
   assistant: '/assistente',
   network: '/rede',
   requests: '/pedidos',
+  volunteer: '/voluntario',
   provider: '/prestador',
   admin: '/administracao',
   login: '/login'
@@ -123,6 +166,7 @@ const TOOL_TITLES = {
   assistant: 'Assistente',
   network: 'A minha rede',
   requests: 'Pedidos recebidos',
+  volunteer: 'Perfil de voluntário',
   provider: 'Os meus serviços',
   admin: 'Administração',
   login: 'Iniciar sessão'
@@ -344,6 +388,7 @@ function viewForRole(role) {
   if (role === 'CAREGIVER') return 'dashboard'
   if (role === 'PROVIDER') return 'provider'
   if (role === 'SUPPORT_MEMBER') return 'requests'
+  if (role === 'VOLUNTEER') return 'volunteer'
   if (role === 'PLATFORM_ADMIN') return 'admin'
   return 'services'
 }
@@ -500,6 +545,175 @@ function CareIllustration() {
       <circle cx="157" cy="48" r="17" fill="#FDE68A" />
       <path d="M153 48h8m-4-4v8" stroke="#78350F" strokeLinecap="round" strokeWidth="3" />
     </svg>
+  )
+}
+
+function VolunteerProfilePanel() {
+  const [profile, setProfile] = useState(null)
+  const [district, setDistrict] = useState('PORTO')
+  const [supportTypes, setSupportTypes] = useState([])
+  const [notificationsEnabled, setNotificationsEnabled] = useState(true)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+
+  useEffect(() => {
+    let active = true
+    async function load() {
+      setLoading(true)
+      setError('')
+      try {
+        const data = await fetchVolunteerProfile()
+        if (!active) return
+        setProfile(data)
+        setDistrict(data.district)
+        setSupportTypes(data.supportTypes ?? [])
+        setNotificationsEnabled(Boolean(data.notificationsEnabled))
+      } catch (loadError) {
+        if (!active) return
+        if (loadError.status === 404) {
+          setProfile(null)
+        } else if (loadError.status === 403) {
+          setError('Não tem permissão para aceder a este perfil de voluntário.')
+        } else {
+          setError('Não foi possível carregar o perfil de voluntário.')
+        }
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void load()
+    return () => {
+      active = false
+    }
+  }, [])
+
+  function toggleSupportType(type) {
+    setSupportTypes((current) =>
+      current.includes(type) ? current.filter((item) => item !== type) : [...current, type]
+    )
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault()
+    if (supportTypes.length === 0) {
+      setError('Selecione pelo menos um tipo de apoio.')
+      setMessage('')
+      return
+    }
+    setSaving(true)
+    setError('')
+    setMessage('')
+    try {
+      const payload = { district, supportTypes, notificationsEnabled }
+      const saved = profile
+        ? await updateVolunteerProfile(profile.id, payload)
+        : await createVolunteerProfile(payload)
+      setProfile(saved)
+      setDistrict(saved.district)
+      setSupportTypes(saved.supportTypes ?? [])
+      setNotificationsEnabled(Boolean(saved.notificationsEnabled))
+      setMessage(
+        saved.notificationsEnabled
+          ? 'Perfil de voluntário guardado com notificações ativas.'
+          : 'Perfil de voluntário guardado. As notificações estão desativadas e não receberá novos pedidos.'
+      )
+    } catch (saveError) {
+      if (saveError.status === 403) {
+        setError('Não tem permissão para editar este perfil de voluntário.')
+      } else if (saveError.status === 400) {
+        setError('Verifique o distrito e os tipos de apoio selecionados.')
+      } else {
+        setError('Não foi possível guardar o perfil de voluntário.')
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (loading) {
+    return <p className="mt-4" role="status">A carregar perfil de voluntário...</p>
+  }
+
+  return (
+    <section className="mb-8 rounded-2xl border-2 border-emerald-800 bg-emerald-50 p-5" aria-labelledby="volunteer-profile-title">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="volunteer-profile-title" className="text-2xl font-bold">Preferências de voluntariado</h2>
+        {profile ? (
+          <span
+            className="rounded-lg border-2 border-slate-700 bg-white px-3 py-1 text-sm font-bold text-slate-950"
+            data-testid="volunteer-vetting-status"
+          >
+            {VOLUNTEER_VETTING_LABELS[profile.vettingStatus] ?? profile.vettingStatus}
+          </span>
+        ) : null}
+      </div>
+
+      {profile?.vettingStatus === 'PENDING' ? (
+        <p className="mt-3 rounded-xl border border-amber-700 bg-amber-50 p-3 text-sm text-amber-950">
+          O seu perfil está pendente de validação pela equipa (ADR-014). Pode atualizar as suas preferências, mas só receberá pedidos após aprovação e com as notificações ligadas.
+        </p>
+      ) : null}
+
+      {message ? <p className="mt-4 font-semibold text-emerald-950" role="status">{message}</p> : null}
+      {error ? <p className="mt-4 font-semibold text-red-950" role="alert">{error}</p> : null}
+
+      <form className="mt-5 space-y-5" onSubmit={handleSubmit}>
+        <div>
+          <label className="block font-bold" htmlFor="volunteer-district">Distrito ou região autónoma</label>
+          <select
+            className="mt-2 min-h-12 w-full rounded-xl border-2 border-slate-700 bg-white px-3 text-base"
+            id="volunteer-district"
+            onChange={(event) => setDistrict(event.target.value)}
+            value={district}
+          >
+            {PORTUGAL_DISTRICTS.map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+        </div>
+
+        <fieldset>
+          <legend className="font-bold">Tipos de apoio que pode prestar</legend>
+          <p className="mt-1 text-sm text-slate-700">Selecione apenas categorias práticas e não médicas.</p>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {VOLUNTEER_SUPPORT_TYPES.map(([value, label]) => (
+              <label
+                className="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border-2 border-slate-300 bg-white px-3 py-2"
+                key={value}
+              >
+                <input
+                  checked={supportTypes.includes(value)}
+                  className="h-5 w-5"
+                  onChange={() => toggleSupportType(value)}
+                  type="checkbox"
+                />
+                <span className="font-medium">{label}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        <label className="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border-2 border-emerald-800 bg-white px-4 py-3">
+          <input
+            checked={notificationsEnabled}
+            className="h-5 w-5"
+            onChange={(event) => setNotificationsEnabled(event.target.checked)}
+            type="checkbox"
+          />
+          <span className="font-bold">Ativar notificações de voluntariado</span>
+        </label>
+
+        <button
+          className="min-h-12 rounded-xl bg-emerald-900 px-6 py-3 font-bold text-white hover:bg-emerald-950 disabled:opacity-60"
+          disabled={saving}
+          type="submit"
+        >
+          {saving ? 'A guardar...' : 'Guardar perfil de voluntário'}
+        </button>
+      </form>
+    </section>
   )
 }
 
@@ -1439,6 +1653,7 @@ export default function App() {
               { id: 'assistant', label: 'Assistente', icon: 'assistant', visible: authUser?.role !== 'PROVIDER' },
               { id: 'network', label: 'A minha rede', icon: 'network', visible: authUser?.role === 'CAREGIVER' },
               { id: 'requests', label: 'Pedidos recebidos', icon: 'network', visible: authUser?.role === 'SUPPORT_MEMBER' },
+              { id: 'volunteer', label: 'Perfil de voluntário', icon: 'network', visible: authUser?.role === 'VOLUNTEER' },
               { id: 'provider', label: 'Os meus serviços', icon: 'provider', visible: authUser?.role === 'PROVIDER' },
               { id: 'admin', label: 'Administração', icon: 'admin', visible: authUser?.role === 'PLATFORM_ADMIN' },
               { id: 'login', label: 'Iniciar sessão', icon: 'login', visible: !authUser }
@@ -1909,6 +2124,21 @@ export default function App() {
         </>
       ) : (
         <AccessPrompt name="network" title="Pedidos recebidos" />
+      )}
+      </div>
+
+      <div id="view-volunteer" hidden={activeView !== 'volunteer'}>
+      {authUser?.role === 'VOLUNTEER' ? (
+        <>
+          <ToolHeading
+            name="network"
+            title="Perfil de voluntário"
+            description="Defina o seu distrito, os tipos de apoio que pode prestar e se quer receber notificações."
+          />
+          <VolunteerProfilePanel />
+        </>
+      ) : (
+        <AccessPrompt name="network" title="Perfil de voluntário" />
       )}
       </div>
 
