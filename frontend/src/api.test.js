@@ -3,6 +3,7 @@ import {
   assignProviderOrganisation,
   askNavigator,
   createSupportRequest,
+  createVolunteerProfile,
   fetchAdminOrganisations,
   fetchSupportRequests,
   fetchAccessGrants,
@@ -12,8 +13,13 @@ import {
   grantProfileAccess,
   removeCareRecipient,
   revokeProfileAccess,
+  fetchServiceAudit,
+  fetchVolunteerProfile,
   setOrganisationVerification,
-  updateOrganisationDetails
+  removeProviderServiceInformation,
+  updateOrganisationDetails,
+  updateProviderServiceStatus,
+  updateVolunteerProfile
 } from './api'
 
 describe('askNavigator', () => {
@@ -228,6 +234,56 @@ describe('family access to a care profile', () => {
   })
 })
 
+describe('provider service update', () => {
+  afterEach(() => {
+    window.localStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  it('sends the validity period and reports the reason when it is rejected', async () => {
+    window.localStorage.setItem('carebnb.token', 'provider-token')
+    const update = { status: 'OPEN', validUntil: '2999-01-01T10:00:00.000Z' }
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: 'service-1', ...update }) })
+      .mockResolvedValueOnce({
+        ok: false,
+        json: async () => ({ detail: 'A data de validade tem de ser no futuro.' })
+      })
+
+    await expect(updateProviderServiceStatus('service-1', update)).resolves.toMatchObject(update)
+    expect(global.fetch).toHaveBeenCalledWith('/api/v1/services/service-1/provider-status', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer provider-token' },
+      body: JSON.stringify(update)
+    })
+    await expect(updateProviderServiceStatus('service-1', update))
+      .rejects.toThrow('A data de validade tem de ser no futuro.')
+  })
+})
+
+describe('provider information removal', () => {
+  afterEach(() => {
+    window.localStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  it('removes one field and reports a failure', async () => {
+    window.localStorage.setItem('carebnb.token', 'provider-token')
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: 'service-1', operatingHours: null }) })
+      .mockResolvedValueOnce({ ok: false, json: async () => ({}) })
+
+    await expect(removeProviderServiceInformation('service-1', 'OPERATING_HOURS'))
+      .resolves.toEqual({ id: 'service-1', operatingHours: null })
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/v1/services/service-1/provider-information?fields=OPERATING_HOURS',
+      { method: 'DELETE', headers: { Authorization: 'Bearer provider-token' } }
+    )
+    await expect(removeProviderServiceInformation('service-1', 'STATUS'))
+      .rejects.toThrow('Não foi possível remover a informação.')
+  })
+})
+
 describe('provider organisation assignment', () => {
   afterEach(() => {
     vi.restoreAllMocks()
@@ -300,5 +356,86 @@ describe('updateOrganisationDetails', () => {
         body: JSON.stringify(details)
       })
     )
+  })
+
+  it('loads, creates and updates the authenticated volunteer profile', async () => {
+    window.localStorage.setItem('carebnb.token', 'volunteer-token')
+    const profile = {
+      id: 'vol-1',
+      district: 'PORTO',
+      supportTypes: ['COMPANIONSHIP', 'TRANSPORT'],
+      notificationsEnabled: true,
+      vettingStatus: 'PENDING'
+    }
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => profile })
+
+    await expect(fetchVolunteerProfile()).resolves.toEqual(profile)
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/v1/volunteers/me',
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer volunteer-token' })
+      })
+    )
+
+    const payload = { district: 'PORTO', supportTypes: ['COMPANIONSHIP'], notificationsEnabled: false }
+    await expect(createVolunteerProfile(payload)).resolves.toEqual(profile)
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/v1/volunteers',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify(payload) })
+    )
+
+    await expect(updateVolunteerProfile('vol-1', payload)).resolves.toEqual(profile)
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/v1/volunteers/vol-1',
+      expect.objectContaining({ method: 'PATCH', body: JSON.stringify(payload) })
+    )
+  })
+})
+
+describe('fetchServiceAudit', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    window.localStorage.clear()
+  })
+
+  it('requests the history of a service with the admin token', async () => {
+    window.localStorage.setItem('carebnb.token', 'admin-token')
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => [{ id: 'entry-1' }] })
+
+    await expect(fetchServiceAudit('service-1')).resolves.toEqual([{ id: 'entry-1' }])
+    expect(global.fetch).toHaveBeenCalledWith('/api/v1/admin/services/service-1/audit', {
+      headers: { Authorization: 'Bearer admin-token' }
+    })
+  })
+
+  it('reports a rejected request', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 403, json: async () => ({}) })
+
+    await expect(fetchServiceAudit('service-1'))
+      .rejects.toThrow('Não foi possível carregar o histórico de alterações.')
+  })
+})
+
+describe('fetchServiceAudit', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    window.localStorage.clear()
+  })
+
+  it('requests the history of a service with the admin token', async () => {
+    window.localStorage.setItem('carebnb.token', 'admin-token')
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => [{ id: 'entry-1' }] })
+
+    await expect(fetchServiceAudit('service-1')).resolves.toEqual([{ id: 'entry-1' }])
+    expect(global.fetch).toHaveBeenCalledWith('/api/v1/admin/services/service-1/audit', {
+      headers: { Authorization: 'Bearer admin-token' }
+    })
+  })
+
+  it('reports a rejected request', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 403, json: async () => ({}) })
+
+    await expect(fetchServiceAudit('service-1'))
+      .rejects.toThrow('Não foi possível carregar o histórico de alterações.')
   })
 })

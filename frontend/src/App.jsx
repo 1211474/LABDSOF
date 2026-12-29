@@ -8,11 +8,13 @@ import {
   createCaregiverProfile,
   createSupportRequest,
   fetchAccessGrants,
+  createVolunteerProfile,
   fetchCaregiverProfile,
   fetchAdminOrganisations,
   fetchAdminProviders,
   fetchAssignedSupportRequests,
   fetchCurrentUser,
+  fetchServiceAudit,
   fetchServiceDetails,
   fetchSupportRequest,
   fetchServices,
@@ -25,12 +27,15 @@ import {
   removeCareRecipient,
   removeEmergencyContact,
   revokeProfileAccess,
+  fetchVolunteerProfile,
+  removeProviderServiceInformation,
   setOrganisationVerification,
   updateCareRecipient,
   updateCaregiverProfile,
   updateEmergencyContact,
   updateOrganisationDetails,
-  updateProviderServiceStatus
+  updateProviderServiceStatus,
+  updateVolunteerProfile
 } from './api'
 
 const SERVICE_TYPES = [
@@ -73,7 +78,46 @@ const ROLE_LABELS = {
   CAREGIVER: 'Cuidador informal',
   PROVIDER: 'Prestador',
   SUPPORT_MEMBER: 'Rede de apoio',
+  VOLUNTEER: 'Voluntário',
   PLATFORM_ADMIN: 'Administrador da plataforma'
+}
+
+const PORTUGAL_DISTRICTS = [
+  ['AVEIRO', 'Aveiro'],
+  ['BEJA', 'Beja'],
+  ['BRAGA', 'Braga'],
+  ['BRAGANCA', 'Bragança'],
+  ['CASTELO_BRANCO', 'Castelo Branco'],
+  ['COIMBRA', 'Coimbra'],
+  ['EVORA', 'Évora'],
+  ['FARO', 'Faro'],
+  ['GUARDA', 'Guarda'],
+  ['LEIRIA', 'Leiria'],
+  ['LISBOA', 'Lisboa'],
+  ['PORTALEGRE', 'Portalegre'],
+  ['PORTO', 'Porto'],
+  ['SANTAREM', 'Santarém'],
+  ['SETUBAL', 'Setúbal'],
+  ['VIANA_DO_CASTELO', 'Viana do Castelo'],
+  ['VILA_REAL', 'Vila Real'],
+  ['VISEU', 'Viseu'],
+  ['ACORES', 'Região Autónoma dos Açores'],
+  ['MADEIRA', 'Região Autónoma da Madeira']
+]
+
+const VOLUNTEER_SUPPORT_TYPES = [
+  ['COMPANIONSHIP', 'Companhia'],
+  ['TRANSPORT', 'Transporte'],
+  ['SHOPPING', 'Compras'],
+  ['PHARMACY_PICKUP', 'Recolha na farmácia'],
+  ['MEAL_PREPARATION', 'Preparação de refeições'],
+  ['OTHER_NON_MEDICAL', 'Outro apoio não médico']
+]
+
+const VOLUNTEER_VETTING_LABELS = {
+  PENDING: 'Validação pendente',
+  APPROVED: 'Voluntário validado',
+  REJECTED: 'Validação recusada'
 }
 
 const ACCESSIBILITY_TAGS = [
@@ -117,6 +161,7 @@ const TOOL_ROUTES = {
   assistant: '/assistente',
   network: '/rede',
   requests: '/pedidos',
+  volunteer: '/voluntario',
   provider: '/prestador',
   admin: '/administracao',
   login: '/login'
@@ -128,9 +173,25 @@ const TOOL_TITLES = {
   assistant: 'Assistente',
   network: 'A minha rede',
   requests: 'Pedidos recebidos',
+  volunteer: 'Perfil de voluntário',
   provider: 'Os meus serviços',
   admin: 'Administração',
   login: 'Iniciar sessão'
+}
+
+const AUDIT_ACTION_LABELS = {
+  UPDATE: 'Atualizou',
+  REMOVE: 'Removeu',
+  CONFIRM: 'Confirmou a informação sem alterações'
+}
+
+const AUDIT_FIELD_LABELS = {
+  STATUS: 'Estado',
+  OPERATING_HOURS: 'Horário',
+  OFFICIAL_NOTICE: 'Aviso oficial',
+  ACCESSIBILITY_TAGS: 'Acessibilidade',
+  VALID_UNTIL: 'Validade',
+  CONTACT_PHONE: 'Telefone'
 }
 
 const NOTIFICATION_STATUS_LABELS = {
@@ -143,6 +204,16 @@ const NOTIFICATION_STATUS_LABELS = {
 function formatLocalDateTime(value) {
   const localDate = new Date(value.getTime() - value.getTimezoneOffset() * 60_000)
   return localDate.toISOString().slice(0, 16)
+}
+
+// The input works in minutes, so the earliest selectable value is the next full minute.
+function earliestValidity() {
+  return formatLocalDateTime(new Date(Date.now() + 60_000))
+}
+
+function currentValidity(service) {
+  const validUntil = new Date(service.validUntil ?? '')
+  return Number.isNaN(validUntil.getTime()) || validUntil <= new Date() ? '' : formatLocalDateTime(validUntil)
 }
 
 function formatRequestDate(value) {
@@ -186,6 +257,52 @@ function StatusBadge({ service }) {
       {statusLabel(service)}
     </span>
   )
+}
+
+// What a provider can withdraw. The telephone is not here: every service must stay contactable.
+const REMOVABLE_FIELDS = {
+  STATUS: {
+    label: 'estado',
+    isPublished: (service) => service.currentStatus !== 'UNKNOWN',
+    clear: (form) => { form.elements.status.value = 'UNKNOWN' }
+  },
+  OPERATING_HOURS: {
+    label: 'horário',
+    isPublished: (service) => Boolean(service.operatingHours),
+    clear: (form) => { form.elements.operatingHours.value = '' }
+  },
+  ACCESSIBILITY_TAGS: {
+    label: 'acessibilidade',
+    isPublished: (service) => Boolean(service.accessibilityTags?.length),
+    clear: (form) => form.querySelectorAll('[name="accessibilityTags"]').forEach((input) => { input.checked = false })
+  },
+  OFFICIAL_NOTICE: {
+    label: 'aviso oficial',
+    isPublished: (service) => Boolean(service.officialNotice),
+    clear: (form) => { form.elements.officialNotice.value = '' }
+  }
+}
+
+const PHONE_PATTERN = /^[+0-9][0-9 ()-]{6,38}$/
+
+function RemovePublishedField({ field, service, disabled, onRemove }) {
+  const { label, isPublished } = REMOVABLE_FIELDS[field]
+  if (!service.verified || !isPublished(service)) return null
+
+  return (
+    <button
+      className="min-h-12 justify-self-start rounded-lg border-2 border-red-700 bg-white px-4 py-2 font-bold text-red-900 hover:bg-red-50 disabled:opacity-60"
+      type="button"
+      disabled={disabled}
+      onClick={(event) => void onRemove(event.currentTarget.form, service, field)}
+    >
+      Remover {label}
+    </button>
+  )
+}
+
+function OperatingHours({ service }) {
+  return service.operatingHours || 'Horário não indicado — confirme por telefone'
 }
 
 function ExpiredWarning({ service }) {
@@ -349,6 +466,7 @@ function viewForRole(role) {
   if (role === 'CAREGIVER') return 'dashboard'
   if (role === 'PROVIDER') return 'provider'
   if (role === 'SUPPORT_MEMBER') return 'requests'
+  if (role === 'VOLUNTEER') return 'volunteer'
   if (role === 'PLATFORM_ADMIN') return 'admin'
   return 'services'
 }
@@ -655,6 +773,136 @@ function FamilyAccess({ caregiverId, ownEmail }) {
             </li>
           ))}
         </ul>
+      )}
+    </section>
+  )
+}
+
+function auditValue(field, value) {
+  if (!value) return 'Sem informação'
+  if (field === 'STATUS') return STATUS_LABELS[value] ?? value
+  if (field === 'VALID_UNTIL') return formatDate(value)
+  if (field === 'ACCESSIBILITY_TAGS') {
+    return value.split(',').map((tag) => ACCESSIBILITY_TAG_LABELS[tag] ?? tag).join(', ')
+  }
+  return value
+}
+
+function ServiceAuditHistory() {
+  const [services, setServices] = useState(null)
+  const [servicesError, setServicesError] = useState('')
+  const [serviceId, setServiceId] = useState('')
+  const [entries, setEntries] = useState(null)
+  const [error, setError] = useState('')
+  const [reloads, setReloads] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    fetchServices()
+      .then((data) => {
+        if (active) setServices(data)
+      })
+      .catch((requestError) => {
+        if (active) setServicesError(requestError.message)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  useEffect(() => {
+    setEntries(null)
+    setError('')
+    if (!serviceId) return
+
+    // A slow response for a previous service must not replace the selected one's history.
+    let active = true
+    fetchServiceAudit(serviceId)
+      .then((history) => {
+        if (active) setEntries(history)
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.message)
+      })
+    return () => {
+      active = false
+    }
+  }, [serviceId, reloads])
+
+  return (
+    <section
+      className="mb-8 rounded-2xl border-2 border-violet-800 bg-violet-50 p-5"
+      aria-labelledby="service-audit-title"
+    >
+      <h2 id="service-audit-title" className="text-2xl font-bold">Histórico de alterações</h2>
+      <p className="mt-2 text-slate-800">
+        Consulte quem alterou a informação de um serviço, o que mudou e quando. Os registos não podem ser editados nem apagados.
+      </p>
+
+      {servicesError ? (
+        <p className="mt-4 font-semibold text-red-950" role="alert">{servicesError}</p>
+      ) : (
+        <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto]">
+          <label className="grid gap-1">
+            Serviço a consultar
+            <select
+              className="min-h-12 w-full rounded-lg border-2 border-slate-500 bg-white px-3"
+              value={serviceId}
+              onChange={(event) => setServiceId(event.target.value)}
+              disabled={services === null}
+            >
+              <option value="">{services === null ? 'A carregar serviços...' : 'Selecione um serviço'}</option>
+              {(services ?? []).map((service) => (
+                <option key={service.id} value={service.id}>{service.name} · {service.source}</option>
+              ))}
+            </select>
+          </label>
+          {serviceId ? (
+            <button
+              className="min-h-12 self-end rounded-xl border-2 border-violet-900 bg-white px-5 py-3 font-bold text-violet-950 hover:bg-violet-100"
+              type="button"
+              onClick={() => setReloads((current) => current + 1)}
+            >
+              Atualizar histórico
+            </button>
+          ) : null}
+        </div>
+      )}
+
+      {!serviceId ? null : error ? (
+        <p className="mt-4 font-semibold text-red-950" role="alert">{error}</p>
+      ) : entries === null ? (
+        <p className="mt-4" role="status">A carregar histórico...</p>
+      ) : entries.length === 0 ? (
+        <p className="mt-4" role="status">Ainda não há alterações registadas para este serviço.</p>
+      ) : (
+        <ol className="mt-4 space-y-3" aria-label="Alterações registadas, da mais recente para a mais antiga">
+          {entries.map((entry) => (
+            <li key={entry.id} className="break-words rounded-xl border-2 border-slate-300 bg-white p-4">
+              <p className="font-bold">
+                {AUDIT_ACTION_LABELS[entry.action] ?? entry.action}
+                {entry.field ? `: ${AUDIT_FIELD_LABELS[entry.field] ?? entry.field}` : ''}
+              </p>
+              {entry.oldValue || entry.newValue ? (
+                <p className="mt-1">
+                  <span className="font-semibold">Antes:</span> {auditValue(entry.field, entry.oldValue)}
+                  {' → '}
+                  <span className="font-semibold">Depois:</span> {auditValue(entry.field, entry.newValue)}
+                </p>
+              ) : null}
+              <p className="mt-1 text-sm text-slate-700">
+                {[
+                  ROLE_LABELS[entry.actorRole] ?? entry.actorRole,
+                  entry.actorOrganisation,
+                  `ref. ${entry.actorId.slice(-8)}`
+                ].filter(Boolean).join(' · ')}
+              </p>
+              <p className="text-sm text-slate-700">
+                <time dateTime={entry.createdAt}>{formatDate(entry.createdAt)}</time>
+              </p>
+            </li>
+          ))}
+        </ol>
       )}
     </section>
   )
@@ -1071,6 +1319,175 @@ function SharedProfile({ caregiverId, onClose }) {
   )
 }
 
+function VolunteerProfilePanel() {
+  const [profile, setProfile] = useState(null)
+  const [district, setDistrict] = useState('PORTO')
+  const [supportTypes, setSupportTypes] = useState([])
+  const [notificationsEnabled, setNotificationsEnabled] = useState(true)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+
+  useEffect(() => {
+    let active = true
+    async function load() {
+      setLoading(true)
+      setError('')
+      try {
+        const data = await fetchVolunteerProfile()
+        if (!active) return
+        setProfile(data)
+        setDistrict(data.district)
+        setSupportTypes(data.supportTypes ?? [])
+        setNotificationsEnabled(Boolean(data.notificationsEnabled))
+      } catch (loadError) {
+        if (!active) return
+        if (loadError.status === 404) {
+          setProfile(null)
+        } else if (loadError.status === 403) {
+          setError('Não tem permissão para aceder a este perfil de voluntário.')
+        } else {
+          setError('Não foi possível carregar o perfil de voluntário.')
+        }
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void load()
+    return () => {
+      active = false
+    }
+  }, [])
+
+  function toggleSupportType(type) {
+    setSupportTypes((current) =>
+      current.includes(type) ? current.filter((item) => item !== type) : [...current, type]
+    )
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault()
+    if (supportTypes.length === 0) {
+      setError('Selecione pelo menos um tipo de apoio.')
+      setMessage('')
+      return
+    }
+    setSaving(true)
+    setError('')
+    setMessage('')
+    try {
+      const payload = { district, supportTypes, notificationsEnabled }
+      const saved = profile
+        ? await updateVolunteerProfile(profile.id, payload)
+        : await createVolunteerProfile(payload)
+      setProfile(saved)
+      setDistrict(saved.district)
+      setSupportTypes(saved.supportTypes ?? [])
+      setNotificationsEnabled(Boolean(saved.notificationsEnabled))
+      setMessage(
+        saved.notificationsEnabled
+          ? 'Perfil de voluntário guardado com notificações ativas.'
+          : 'Perfil de voluntário guardado. As notificações estão desativadas e não receberá novos pedidos.'
+      )
+    } catch (saveError) {
+      if (saveError.status === 403) {
+        setError('Não tem permissão para editar este perfil de voluntário.')
+      } else if (saveError.status === 400) {
+        setError('Verifique o distrito e os tipos de apoio selecionados.')
+      } else {
+        setError('Não foi possível guardar o perfil de voluntário.')
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (loading) {
+    return <p className="mt-4" role="status">A carregar perfil de voluntário...</p>
+  }
+
+  return (
+    <section className="mb-8 rounded-2xl border-2 border-emerald-800 bg-emerald-50 p-5" aria-labelledby="volunteer-profile-title">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="volunteer-profile-title" className="text-2xl font-bold">Preferências de voluntariado</h2>
+        {profile ? (
+          <span
+            className="rounded-lg border-2 border-slate-700 bg-white px-3 py-1 text-sm font-bold text-slate-950"
+            data-testid="volunteer-vetting-status"
+          >
+            {VOLUNTEER_VETTING_LABELS[profile.vettingStatus] ?? profile.vettingStatus}
+          </span>
+        ) : null}
+      </div>
+
+      {profile?.vettingStatus === 'PENDING' ? (
+        <p className="mt-3 rounded-xl border border-amber-700 bg-amber-50 p-3 text-sm text-amber-950">
+          O seu perfil está pendente de validação pela equipa (ADR-014). Pode atualizar as suas preferências, mas só receberá pedidos após aprovação e com as notificações ligadas.
+        </p>
+      ) : null}
+
+      {message ? <p className="mt-4 font-semibold text-emerald-950" role="status">{message}</p> : null}
+      {error ? <p className="mt-4 font-semibold text-red-950" role="alert">{error}</p> : null}
+
+      <form className="mt-5 space-y-5" onSubmit={handleSubmit}>
+        <div>
+          <label className="block font-bold" htmlFor="volunteer-district">Distrito ou região autónoma</label>
+          <select
+            className="mt-2 min-h-12 w-full rounded-xl border-2 border-slate-700 bg-white px-3 text-base"
+            id="volunteer-district"
+            onChange={(event) => setDistrict(event.target.value)}
+            value={district}
+          >
+            {PORTUGAL_DISTRICTS.map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+        </div>
+
+        <fieldset>
+          <legend className="font-bold">Tipos de apoio que pode prestar</legend>
+          <p className="mt-1 text-sm text-slate-700">Selecione apenas categorias práticas e não médicas.</p>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {VOLUNTEER_SUPPORT_TYPES.map(([value, label]) => (
+              <label
+                className="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border-2 border-slate-300 bg-white px-3 py-2"
+                key={value}
+              >
+                <input
+                  checked={supportTypes.includes(value)}
+                  className="h-5 w-5"
+                  onChange={() => toggleSupportType(value)}
+                  type="checkbox"
+                />
+                <span className="font-medium">{label}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        <label className="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border-2 border-emerald-800 bg-white px-4 py-3">
+          <input
+            checked={notificationsEnabled}
+            className="h-5 w-5"
+            onChange={(event) => setNotificationsEnabled(event.target.checked)}
+            type="checkbox"
+          />
+          <span className="font-bold">Ativar notificações de voluntariado</span>
+        </label>
+
+        <button
+          className="min-h-12 rounded-xl bg-emerald-900 px-6 py-3 font-bold text-white hover:bg-emerald-950 disabled:opacity-60"
+          disabled={saving}
+          type="submit"
+        >
+          {saving ? 'A guardar...' : 'Guardar perfil de voluntário'}
+        </button>
+      </form>
+    </section>
+  )
+}
+
 function AssignedSupportRequests() {
   const [requests, setRequests] = useState(null)
   const [error, setError] = useState('')
@@ -1231,8 +1648,9 @@ export default function App() {
   const [detailsMessage, setDetailsMessage] = useState('')
   const [providerServices, setProviderServices] = useState(null)
   const [providerServicesError, setProviderServicesError] = useState('')
+  const [providerSaveError, setProviderSaveError] = useState(null)
   const [providerSavingId, setProviderSavingId] = useState(null)
-  const [providerStatusMessage, setProviderStatusMessage] = useState('')
+  const [providerStatusMessage, setProviderStatusMessage] = useState(null)
 
   const [type, setType] = useState('')
   const [location, setLocation] = useState('')
@@ -1393,6 +1811,8 @@ export default function App() {
     if (authUser?.role !== 'PROVIDER') {
       setProviderServices(null)
       setProviderServicesError('')
+      setProviderSaveError(null)
+      setProviderStatusMessage(null)
       return
     }
 
@@ -1740,30 +2160,73 @@ export default function App() {
     }
   }
 
+  function showUpdatedService(updated) {
+    const replace = (current) => current.map((item) => item.id === updated.id ? updated : item)
+    setProviderServices(replace)
+    setServices(replace)
+    setServiceDetail((current) => current?.id === updated.id ? updated : current)
+  }
+
+  async function handleProviderFieldRemoval(form, service, field) {
+    const { label, clear } = REMOVABLE_FIELDS[field]
+    if (!window.confirm(`Remover ${label} de ${service.name}? Os cuidadores deixam de ver esta informação.`)) return
+    setProviderStatusMessage(null)
+    setProviderSaveError(null)
+    setProviderSavingId(service.id)
+
+    try {
+      const updated = await removeProviderServiceInformation(service.id, field)
+      // Only the removed input is cleared, so other edits that are not saved yet stay as they are.
+      clear(form)
+      showUpdatedService(updated)
+      setProviderStatusMessage({ serviceId: service.id, text: `${updated.name}: informação removida (${label}).` })
+    } catch (requestError) {
+      setProviderSaveError({ serviceId: service.id, message: requestError.message })
+    } finally {
+      setProviderSavingId(null)
+    }
+  }
+
   async function handleProviderStatusSave(event, service) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
+    setProviderStatusMessage(null)
+    setProviderSaveError(null)
+
+    const contactPhone = form.get('contactPhone').trim()
+    const phoneChanged = contactPhone !== service.contactPhone
+    if (phoneChanged && !PHONE_PATTERN.test(contactPhone)) {
+      setProviderSaveError({
+        serviceId: service.id,
+        message: 'Indique um telefone válido, por exemplo +351 220 000 001.'
+      })
+      return
+    }
+
+    const validUntil = new Date(form.get('validUntil'))
+    if (Number.isNaN(validUntil.getTime()) || validUntil <= new Date()) {
+      setProviderSaveError({
+        serviceId: service.id,
+        message: 'Indique uma data e hora futuras até quando esta informação é válida.'
+      })
+      return
+    }
+
     setProviderSavingId(service.id)
-    setProviderStatusMessage('')
-    setProviderServicesError('')
 
     try {
       const updated = await updateProviderServiceStatus(service.id, {
         status: form.get('status'),
         operatingHours: form.get('operatingHours').trim(),
         officialNotice: form.get('officialNotice').trim(),
-        accessibilityTags: form.getAll('accessibilityTags')
+        accessibilityTags: form.getAll('accessibilityTags'),
+        validUntil: validUntil.toISOString(),
+        ...(phoneChanged ? { contactPhone } : {})
       })
-      setProviderServices((current) => current.map((item) => (
-        item.id === updated.id ? updated : item
-      )))
-      setServices((current) => current.map((item) => (
-        item.id === updated.id ? updated : item
-      )))
-      setServiceDetail((current) => current?.id === updated.id ? updated : current)
-      setProviderStatusMessage(`${updated.name}: estado oficial guardado.`)
+      showUpdatedService(updated)
+      setProviderStatusMessage({ serviceId: service.id, text: `${updated.name}: estado oficial guardado.` })
     } catch (requestError) {
-      setProviderServicesError(requestError.message)
+      setProviderSaveError({ serviceId: service.id, message: requestError.message })
     } finally {
       setProviderSavingId(null)
     }
@@ -2008,6 +2471,7 @@ export default function App() {
               { id: 'assistant', label: 'Assistente', icon: 'assistant', visible: authUser?.role !== 'PROVIDER' },
               { id: 'network', label: 'A minha rede', icon: 'network', visible: authUser?.role === 'CAREGIVER' },
               { id: 'requests', label: 'Pedidos recebidos', icon: 'network', visible: authUser?.role === 'SUPPORT_MEMBER' },
+              { id: 'volunteer', label: 'Perfil de voluntário', icon: 'network', visible: authUser?.role === 'VOLUNTEER' },
               { id: 'provider', label: 'Os meus serviços', icon: 'provider', visible: authUser?.role === 'PROVIDER' },
               { id: 'admin', label: 'Administração', icon: 'admin', visible: authUser?.role === 'PLATFORM_ADMIN' },
               { id: 'login', label: 'Iniciar sessão', icon: 'login', visible: !authUser }
@@ -2244,7 +2708,7 @@ export default function App() {
         <ToolHeading
           name="admin"
           title="Administração de organizações"
-          description="Verifique organizações, atualize contactos públicos e associe prestadores."
+          description="Verifique organizações, atualize contactos públicos, associe prestadores e consulte o histórico de alterações."
         />
         <section
           className="mb-8 rounded-2xl border-2 border-violet-800 bg-violet-50 p-5"
@@ -2460,6 +2924,7 @@ export default function App() {
             )}
           </div>
         </section>
+        <ServiceAuditHistory />
         </>
       ) : (
         <AccessPrompt name="admin" title="Administração da plataforma" />
@@ -2478,6 +2943,21 @@ export default function App() {
         </>
       ) : (
         <AccessPrompt name="network" title="Pedidos recebidos" />
+      )}
+      </div>
+
+      <div id="view-volunteer" hidden={activeView !== 'volunteer'}>
+      {authUser?.role === 'VOLUNTEER' ? (
+        <>
+          <ToolHeading
+            name="network"
+            title="Perfil de voluntário"
+            description="Defina o seu distrito, os tipos de apoio que pode prestar e se quer receber notificações."
+          />
+          <VolunteerProfilePanel />
+        </>
+      ) : (
+        <AccessPrompt name="network" title="Perfil de voluntário" />
       )}
       </div>
 
@@ -3034,9 +3514,6 @@ export default function App() {
             <p className="mt-4">Nenhum serviço está associado à sua organização.</p>
           ) : (
             <div className="mt-4 space-y-4">
-              {providerStatusMessage ? (
-                <p className="font-semibold text-emerald-950" role="status">{providerStatusMessage}</p>
-              ) : null}
               {providerServices.map((service) => (
                 <form
                   key={service.id}
@@ -3064,12 +3541,25 @@ export default function App() {
                       <option value="UNKNOWN">Estado desconhecido</option>
                     </select>
                   </label>
+                  <RemovePublishedField field="STATUS" service={service} disabled={providerSavingId !== null} onRemove={handleProviderFieldRemoval} />
                   <label className="grid gap-1">
                     Horário
                     <input
                       name="operatingHours"
-                      defaultValue={service.operatingHours}
+                      defaultValue={service.operatingHours ?? ''}
                       maxLength="120"
+                      className="min-h-12 rounded-lg border-2 border-slate-500 px-3"
+                    />
+                  </label>
+                  <RemovePublishedField field="OPERATING_HOURS" service={service} disabled={providerSavingId !== null} onRemove={handleProviderFieldRemoval} />
+                  <label className="grid gap-1">
+                    Telefone do serviço
+                    <input
+                      name="contactPhone"
+                      type="tel"
+                      defaultValue={service.contactPhone}
+                      maxLength="39"
+                      required
                       className="min-h-12 rounded-lg border-2 border-slate-500 px-3"
                     />
                   </label>
@@ -3090,6 +3580,7 @@ export default function App() {
                       ))}
                     </div>
                   </fieldset>
+                  <RemovePublishedField field="ACCESSIBILITY_TAGS" service={service} disabled={providerSavingId !== null} onRemove={handleProviderFieldRemoval} />
                   <label className="grid gap-1">
                     Aviso oficial
                     <textarea
@@ -3100,6 +3591,30 @@ export default function App() {
                       className="rounded-lg border-2 border-slate-500 px-3 py-2"
                     />
                   </label>
+                  <RemovePublishedField field="OFFICIAL_NOTICE" service={service} disabled={providerSavingId !== null} onRemove={handleProviderFieldRemoval} />
+                  <div className="grid gap-1">
+                    <label htmlFor={`valid-until-${service.id}`}>Informação válida até</label>
+                    <input
+                      id={`valid-until-${service.id}`}
+                      name="validUntil"
+                      type="datetime-local"
+                      defaultValue={currentValidity(service)}
+                      min={earliestValidity()}
+                      max="9999-12-30T23:59"
+                      required
+                      aria-describedby={`valid-until-help-${service.id}`}
+                      className="min-h-12 rounded-lg border-2 border-slate-500 px-3"
+                    />
+                    <p id={`valid-until-help-${service.id}`} className="text-sm text-slate-700">
+                      Depois desta data, os cuidadores são avisados de que a informação pode estar desatualizada.
+                    </p>
+                  </div>
+                  {providerStatusMessage?.serviceId === service.id ? (
+                    <p className="font-semibold text-emerald-950" role="status">{providerStatusMessage.text}</p>
+                  ) : null}
+                  {providerSaveError?.serviceId === service.id ? (
+                    <p className="font-semibold text-red-950" role="alert">{providerSaveError.message}</p>
+                  ) : null}
                   <button
                     className="min-h-12 rounded-xl bg-emerald-800 px-5 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:opacity-60"
                     type="submit"
@@ -3242,7 +3757,7 @@ export default function App() {
               <dl className="mt-4 grid gap-2 sm:grid-cols-2">
                 <div>
                   <dt className="font-semibold">Horário</dt>
-                  <dd>{serviceDetail.operatingHours}</dd>
+                  <dd><OperatingHours service={serviceDetail} /></dd>
                 </div>
                 {serviceDetail.accessibilityTags?.length ? (
                   <div>
@@ -3375,7 +3890,7 @@ export default function App() {
                 <dl className="mt-4 grid gap-2 sm:grid-cols-2">
                   <div>
                     <dt className="font-semibold">Horário</dt>
-                    <dd>{service.operatingHours}</dd>
+                    <dd><OperatingHours service={service} /></dd>
                   </div>
                   {service.accessibilityTags?.length ? (
                     <div>
