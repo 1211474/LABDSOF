@@ -13,6 +13,7 @@ public final class RolePermissions {
     public static final String MANAGE_SERVICE_STATUS = "MANAGE_SERVICE_STATUS";
     public static final String VIEW_SERVICE_DIRECTORY = "VIEW_SERVICE_DIRECTORY";
     public static final String VERIFY_ORGANISATIONS = "VERIFY_ORGANISATIONS";
+    public static final String MANAGE_VOLUNTEER_PROFILE = "MANAGE_VOLUNTEER_PROFILE";
 
     private RolePermissions() {
     }
@@ -22,6 +23,7 @@ public final class RolePermissions {
             case CAREGIVER -> Set.of(SEARCH_SERVICES, ASK_NAVIGATOR, MANAGE_SUPPORT_REQUESTS);
             case PROVIDER -> Set.of(MANAGE_SERVICE_STATUS, VIEW_SERVICE_DIRECTORY);
             case SUPPORT_MEMBER -> Set.of(ANSWER_SUPPORT_REQUESTS);
+            case VOLUNTEER -> Set.of(MANAGE_VOLUNTEER_PROFILE);
             case PLATFORM_ADMIN -> Set.of(VERIFY_ORGANISATIONS);
         };
     }

@@ -46,6 +46,16 @@ export async function updateProviderServiceStatus(serviceId, update) {
   return body
 }
 
+export async function removeProviderServiceInformation(serviceId, field) {
+  const response = await fetch(
+    apiUrl(`/api/v1/services/${serviceId}/provider-information?fields=${encodeURIComponent(field)}`),
+    { method: 'DELETE', headers: authenticatedHeaders() }
+  )
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(body.detail || 'Não foi possível remover a informação.')
+  return body
+}
+
 export async function login(email, password) {
   const response = await fetch(apiUrl('/api/v1/auth/login'), {
     method: 'POST',
@@ -88,6 +98,17 @@ export async function fetchAdminProviders() {
   const body = await response.json().catch(() => ({}))
   if (!response.ok) {
     throw new Error(body.detail || 'Não foi possível carregar os prestadores.')
+  }
+  return body
+}
+
+export async function fetchServiceAudit(serviceId) {
+  const response = await fetch(apiUrl(`/api/v1/admin/services/${serviceId}/audit`), {
+    headers: authenticatedHeaders()
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(body.detail || 'Não foi possível carregar o histórico de alterações.')
   }
   return body
 }
@@ -162,6 +183,24 @@ export function fetchCaregiverProfile() {
   return profileRequest(apiUrl('/api/v1/caregivers/me'))
 }
 
+export function fetchVolunteerProfile() {
+  return profileRequest(apiUrl('/api/v1/volunteers/me'))
+}
+
+export function createVolunteerProfile(profile) {
+  return profileRequest(apiUrl('/api/v1/volunteers'), {
+    method: 'POST',
+    body: JSON.stringify(profile)
+  })
+}
+
+export function updateVolunteerProfile(volunteerId, profile) {
+  return profileRequest(apiUrl(`/api/v1/volunteers/${volunteerId}`), {
+    method: 'PATCH',
+    body: JSON.stringify(profile)
+  })
+}
+
 export function createCaregiverProfile(profile) {
   return profileRequest(apiUrl('/api/v1/caregivers'), {
     method: 'POST',
@@ -197,7 +236,9 @@ export async function removeCareRecipient(caregiverId, recipientId) {
   })
   if (!response.ok) {
     const body = await response.json().catch(() => ({}))
-    throw new Error(body.detail || 'Não foi possível remover a pessoa acompanhada.')
+    const error = new Error(body.detail || 'Não foi possível remover a pessoa acompanhada.')
+    error.status = response.status
+    throw error
   }
 }
 
@@ -222,8 +263,36 @@ export async function removeEmergencyContact(caregiverId, contactId) {
   })
   if (!response.ok) {
     const body = await response.json().catch(() => ({}))
-    throw new Error(body.detail || 'Não foi possível remover o contacto de emergência.')
+    const error = new Error(body.detail || 'Não foi possível remover o contacto de emergência.')
+    error.status = response.status
+    throw error
   }
+}
+
+// Access of family members to a care profile. Callers explain errors by their status.
+export function fetchAccessGrants(caregiverId) {
+  return profileRequest(apiUrl(`/api/v1/caregivers/${caregiverId}/access-grants`))
+}
+
+export function grantProfileAccess(caregiverId, email) {
+  return profileRequest(apiUrl(`/api/v1/caregivers/${caregiverId}/access-grants`), {
+    method: 'POST',
+    body: JSON.stringify({ email })
+  })
+}
+
+export function revokeProfileAccess(caregiverId, grantId) {
+  return profileRequest(apiUrl(`/api/v1/caregivers/${caregiverId}/access-grants/${grantId}`), {
+    method: 'DELETE'
+  })
+}
+
+export function fetchSharedProfiles() {
+  return profileRequest(apiUrl('/api/v1/caregivers/shared-with-me'))
+}
+
+export function fetchSharedProfile(caregiverId) {
+  return profileRequest(apiUrl(`/api/v1/caregivers/${caregiverId}`))
 }
 
 export async function createSupportRequest(request) {

@@ -48,6 +48,11 @@ public class CareProfileController {
         return service.get(authentication.getName());
     }
 
+    @GetMapping("/{caregiverId}")
+    public CaregiverProfileResponse getById(Authentication authentication, @PathVariable UUID caregiverId) {
+        return service.get(authentication.getName(), caregiverId);
+    }
+
     @PatchMapping("/{caregiverId}")
     public CaregiverProfileResponse update(
             Authentication authentication,
