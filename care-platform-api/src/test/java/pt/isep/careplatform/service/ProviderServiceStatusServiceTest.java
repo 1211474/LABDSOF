@@ -47,11 +47,12 @@ class ProviderServiceStatusServiceTest {
         SupportServiceRepository services = mock(SupportServiceRepository.class);
         when(users.findByEmailIgnoreCase(EMAIL))
                 .thenReturn(Optional.of(new User(EMAIL, "hash", UserRole.PROVIDER, organisation)));
-        when(services.findById(serviceId)).thenReturn(Optional.of(supportService));
+        when(services.findByIdForUpdate(serviceId)).thenReturn(Optional.of(supportService));
 
         Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
         service = new ProviderServiceStatusService(
-                users, services, new ServiceResponseMapper(clock, Duration.ofDays(30)), clock);
+                users, services, new ServiceResponseMapper(clock, Duration.ofDays(30)),
+                mock(ServiceAuditRecorder.class), clock);
     }
 
     @Test

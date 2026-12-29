@@ -7,6 +7,7 @@ import {
   fetchAdminOrganisations,
   fetchSupportRequests,
   fetchAdminProviders,
+  fetchServiceAudit,
   fetchVolunteerProfile,
   setOrganisationVerification,
   updateOrganisationDetails,
@@ -322,5 +323,29 @@ describe('updateOrganisationDetails', () => {
       '/api/v1/volunteers/vol-1',
       expect.objectContaining({ method: 'PATCH', body: JSON.stringify(payload) })
     )
+  })
+})
+
+describe('fetchServiceAudit', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    window.localStorage.clear()
+  })
+
+  it('requests the history of a service with the admin token', async () => {
+    window.localStorage.setItem('carebnb.token', 'admin-token')
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => [{ id: 'entry-1' }] })
+
+    await expect(fetchServiceAudit('service-1')).resolves.toEqual([{ id: 'entry-1' }])
+    expect(global.fetch).toHaveBeenCalledWith('/api/v1/admin/services/service-1/audit', {
+      headers: { Authorization: 'Bearer admin-token' }
+    })
+  })
+
+  it('reports a rejected request', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 403, json: async () => ({}) })
+
+    await expect(fetchServiceAudit('service-1'))
+      .rejects.toThrow('Não foi possível carregar o histórico de alterações.')
   })
 })
