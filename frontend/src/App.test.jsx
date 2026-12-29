@@ -1349,4 +1349,70 @@ describe('App', () => {
       .toHaveAttribute('href', '#/servicos')
     expect(screen.getByRole('button', { name: /procurar ajuda/i })).toBeEnabled()
   })
+
+  it('lets a volunteer register their district, support types, and toggle notifications', async () => {
+    const savedProfile = {
+      id: 'vol-1',
+      district: 'MADEIRA',
+      districtLabel: 'Região Autónoma da Madeira',
+      supportTypes: ['COMPANIONSHIP', 'SHOPPING'],
+      notificationsEnabled: true,
+      vettingStatus: 'PENDING',
+      eligibleForRequests: false
+    }
+    const updatedProfile = {
+      ...savedProfile,
+      notificationsEnabled: false
+    }
+
+    global.fetch = vi.fn((url, options = {}) => {
+      if (url === '/api/v1/auth/login') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ token: 'vol-token', role: 'VOLUNTEER', permissions: ['MANAGE_VOLUNTEER_PROFILE'] })
+        })
+      }
+      if (url === '/api/v1/auth/me') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ id: 'user-vol', email: 'ines@example.com', role: 'VOLUNTEER', permissions: ['MANAGE_VOLUNTEER_PROFILE'] })
+        })
+      }
+      if (url === '/api/v1/volunteers/me') {
+        return Promise.resolve({ ok: false, status: 404, json: async () => ({}) })
+      }
+      if (url === '/api/v1/volunteers' && options.method === 'POST') {
+        return Promise.resolve({ ok: true, status: 201, json: async () => savedProfile })
+      }
+      if (url === '/api/v1/volunteers/vol-1' && options.method === 'PATCH') {
+        return Promise.resolve({ ok: true, status: 200, json: async () => updatedProfile })
+      }
+      return Promise.resolve({ ok: true, json: async () => services })
+    })
+
+    render(<App />)
+    await screen.findByText('Farmácia da Boavista')
+
+    await openLoginPage()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ines@example.com' } })
+    fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+
+    expect(await screen.findByRole('heading', { name: 'Preferências de voluntariado' })).toBeInTheDocument()
+
+    const districtSelect = screen.getByLabelText(/distrito ou região autónoma/i)
+    expect(districtSelect.querySelectorAll('option')).toHaveLength(20)
+    fireEvent.change(districtSelect, { target: { value: 'MADEIRA' } })
+    fireEvent.click(screen.getByLabelText('Companhia'))
+    fireEvent.click(screen.getByLabelText('Compras'))
+    fireEvent.click(screen.getByRole('button', { name: /guardar perfil de voluntário/i }))
+
+    expect(await screen.findByText(/perfil de voluntário guardado com notificações ativas/i)).toBeInTheDocument()
+    expect(screen.getByTestId('volunteer-vetting-status')).toHaveTextContent('Validação pendente')
+
+    fireEvent.click(screen.getByLabelText(/ativar notificações de voluntariado/i))
+    fireEvent.click(screen.getByRole('button', { name: /guardar perfil de voluntário/i }))
+
+    expect(await screen.findByText(/notificações estão desativadas/i)).toBeInTheDocument()
+  })
 })

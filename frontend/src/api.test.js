@@ -3,13 +3,16 @@ import {
   assignProviderOrganisation,
   askNavigator,
   createSupportRequest,
+  createVolunteerProfile,
   fetchAdminOrganisations,
   fetchSupportRequests,
   fetchAdminProviders,
   fetchServiceAudit,
+  fetchVolunteerProfile,
   setOrganisationVerification,
   updateOrganisationDetails,
-  updateProviderServiceStatus
+  updateProviderServiceStatus,
+  updateVolunteerProfile
 } from './api'
 
 describe('askNavigator', () => {
@@ -286,6 +289,39 @@ describe('updateOrganisationDetails', () => {
         },
         body: JSON.stringify(details)
       })
+    )
+  })
+
+  it('loads, creates and updates the authenticated volunteer profile', async () => {
+    window.localStorage.setItem('carebnb.token', 'volunteer-token')
+    const profile = {
+      id: 'vol-1',
+      district: 'PORTO',
+      supportTypes: ['COMPANIONSHIP', 'TRANSPORT'],
+      notificationsEnabled: true,
+      vettingStatus: 'PENDING'
+    }
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => profile })
+
+    await expect(fetchVolunteerProfile()).resolves.toEqual(profile)
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/v1/volunteers/me',
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer volunteer-token' })
+      })
+    )
+
+    const payload = { district: 'PORTO', supportTypes: ['COMPANIONSHIP'], notificationsEnabled: false }
+    await expect(createVolunteerProfile(payload)).resolves.toEqual(profile)
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/v1/volunteers',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify(payload) })
+    )
+
+    await expect(updateVolunteerProfile('vol-1', payload)).resolves.toEqual(profile)
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/v1/volunteers/vol-1',
+      expect.objectContaining({ method: 'PATCH', body: JSON.stringify(payload) })
     )
   })
 })

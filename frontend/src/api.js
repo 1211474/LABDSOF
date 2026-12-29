@@ -173,6 +173,24 @@ export function fetchCaregiverProfile() {
   return profileRequest(apiUrl('/api/v1/caregivers/me'))
 }
 
+export function fetchVolunteerProfile() {
+  return profileRequest(apiUrl('/api/v1/volunteers/me'))
+}
+
+export function createVolunteerProfile(profile) {
+  return profileRequest(apiUrl('/api/v1/volunteers'), {
+    method: 'POST',
+    body: JSON.stringify(profile)
+  })
+}
+
+export function updateVolunteerProfile(volunteerId, profile) {
+  return profileRequest(apiUrl(`/api/v1/volunteers/${volunteerId}`), {
+    method: 'PATCH',
+    body: JSON.stringify(profile)
+  })
+}
+
 export function createCaregiverProfile(profile) {
   return profileRequest(apiUrl('/api/v1/caregivers'), {
     method: 'POST',
