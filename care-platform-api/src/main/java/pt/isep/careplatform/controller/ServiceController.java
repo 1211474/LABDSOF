@@ -1,5 +1,6 @@
 package pt.isep.careplatform.controller;
 
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -10,6 +11,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import jakarta.validation.Valid;
+import pt.isep.careplatform.dto.RemovableServiceField;
 import pt.isep.careplatform.dto.ServiceResponse;
 import pt.isep.careplatform.dto.ServiceStatusUpdateRequest;
 import pt.isep.careplatform.entity.ServiceType;
@@ -65,5 +67,15 @@ public class ServiceController {
             @Valid @RequestBody ServiceStatusUpdateRequest request
     ) {
         return providerServiceStatusService.updateStatus(id, authentication.getName(), request);
+    }
+
+    @DeleteMapping("/{id}/provider-information")
+    @PreAuthorize("hasRole('PROVIDER')")
+    public ServiceResponse removeProviderInformation(
+            @PathVariable UUID id,
+            Authentication authentication,
+            @RequestParam(required = false) Set<RemovableServiceField> fields
+    ) {
+        return providerServiceStatusService.removeInformation(id, authentication.getName(), fields);
     }
 }

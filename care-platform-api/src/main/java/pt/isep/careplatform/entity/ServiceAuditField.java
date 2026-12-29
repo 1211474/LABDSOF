@@ -6,7 +6,8 @@ public enum ServiceAuditField {
     /** Longer free text: the audit records that it changed, never what it said. */
     OFFICIAL_NOTICE(false),
     ACCESSIBILITY_TAGS(true),
-    VALID_UNTIL(true);
+    VALID_UNTIL(true),
+    CONTACT_PHONE(true);
 
     private final boolean valueRecorded;
 

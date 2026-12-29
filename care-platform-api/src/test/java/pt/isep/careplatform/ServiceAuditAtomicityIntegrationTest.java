@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.test.context.ActiveProfiles;
+import pt.isep.careplatform.dto.RemovableServiceField;
 import pt.isep.careplatform.dto.ServiceStatusUpdateRequest;
 import pt.isep.careplatform.entity.Organisation;
 import pt.isep.careplatform.entity.ServiceStatus;
@@ -19,8 +20,10 @@ import pt.isep.careplatform.repository.UserRepository;
 import pt.isep.careplatform.service.ProviderServiceStatusService;
 
 import java.time.Instant;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
@@ -51,10 +54,19 @@ class ServiceAuditAtomicityIntegrationTest {
         assertThrows(IllegalStateException.class, () -> providerServiceStatusService.updateStatus(
                 service.getId(), "provider@example.com",
                 new ServiceStatusUpdateRequest(ServiceStatus.CLOSED, "10:00 - 16:00", "Closed", null,
-                        Instant.now().plusSeconds(3600))));
+                        Instant.now().plusSeconds(3600), null)));
 
         SupportService stored = supportServiceRepository.findById(service.getId()).orElseThrow();
         assertEquals(ServiceStatus.OPEN, stored.getCurrentStatus());
         assertEquals("09:00 - 18:00", stored.getOperatingHours());
+
+        assertThrows(IllegalStateException.class, () -> providerServiceStatusService.removeInformation(
+                service.getId(), "provider@example.com",
+                Set.of(RemovableServiceField.STATUS, RemovableServiceField.OPERATING_HOURS)));
+
+        stored = supportServiceRepository.findById(service.getId()).orElseThrow();
+        assertEquals(ServiceStatus.OPEN, stored.getCurrentStatus());
+        assertEquals("09:00 - 18:00", stored.getOperatingHours());
+        assertNull(stored.getValidUntil());
     }
 }

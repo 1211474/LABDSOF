@@ -4,8 +4,10 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import pt.isep.careplatform.dto.RemovableServiceField;
 import pt.isep.careplatform.dto.ServiceResponse;
 import pt.isep.careplatform.dto.ServiceStatusUpdateRequest;
+import pt.isep.careplatform.entity.ServiceStatus;
 import pt.isep.careplatform.entity.SupportService;
 import pt.isep.careplatform.entity.User;
 import pt.isep.careplatform.entity.UserRole;
@@ -16,6 +18,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -58,6 +61,73 @@ public class ProviderServiceStatusService {
     }
 
     public ServiceResponse updateStatus(UUID serviceId, String email, ServiceStatusUpdateRequest request) {
+        User provider = getPublishingProvider(email);
+        SupportService supportService = getOwnedServiceForUpdate(provider, serviceId);
+
+        var before = ServiceAuditRecorder.Snapshot.of(supportService);
+        Instant validUntil = requireFutureValidity(request.validUntil());
+        String operatingHours = request.operatingHours() == null
+                ? supportService.getOperatingHours()
+                : trimToNull(request.operatingHours());
+        String officialNotice = request.officialNotice() == null
+                ? supportService.getOfficialNotice()
+                : trimToNull(request.officialNotice());
+        supportService.updateStatus(request.status(), operatingHours, officialNotice, validUntil);
+        if (request.accessibilityTags() != null) {
+            supportService.updateAccessibilityTags(AccessibilityTags.parse(request.accessibilityTags()));
+        }
+        if (request.contactPhone() != null) {
+            supportService.updateContactPhone(request.contactPhone().trim());
+        }
+        auditRecorder.record(provider, serviceId, before, ServiceAuditRecorder.Snapshot.of(supportService));
+        return responseMapper.toResponse(supportService);
+    }
+
+    /**
+     * Withdraws published information (US24). What remains published keeps the validity period it
+     * had: removing a field does not confirm the others.
+     */
+    public ServiceResponse removeInformation(UUID serviceId, String email, Set<RemovableServiceField> fields) {
+        User provider = getPublishingProvider(email);
+        SupportService supportService = getOwnedServiceForUpdate(provider, serviceId);
+        if (fields == null || fields.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Indique a informação a remover");
+        }
+        if (fields.stream().noneMatch(field -> isPublished(supportService, field))) {
+            return responseMapper.toResponse(supportService);
+        }
+
+        // Done before the snapshot: the period is the same as before, so it is not an audited change.
+        supportService.keepValidUntil(responseMapper.validUntil(supportService));
+        var before = ServiceAuditRecorder.Snapshot.of(supportService);
+        supportService.updateStatus(
+                fields.contains(RemovableServiceField.STATUS)
+                        ? ServiceStatus.UNKNOWN : supportService.getCurrentStatus(),
+                fields.contains(RemovableServiceField.OPERATING_HOURS) ? null : supportService.getOperatingHours(),
+                fields.contains(RemovableServiceField.OFFICIAL_NOTICE) ? null : supportService.getOfficialNotice(),
+                supportService.getValidUntil()
+        );
+        if (fields.contains(RemovableServiceField.ACCESSIBILITY_TAGS)) {
+            supportService.updateAccessibilityTags(Set.of());
+        }
+        auditRecorder.record(provider, serviceId, before, ServiceAuditRecorder.Snapshot.of(supportService));
+        return responseMapper.toResponse(supportService);
+    }
+
+    private static boolean isPublished(SupportService service, RemovableServiceField field) {
+        return switch (field) {
+            case STATUS -> service.getCurrentStatus() != ServiceStatus.UNKNOWN;
+            case OPERATING_HOURS -> service.getOperatingHours() != null;
+            case OFFICIAL_NOTICE -> service.getOfficialNotice() != null;
+            case ACCESSIBILITY_TAGS -> !service.getAccessibilityTags().isEmpty();
+        };
+    }
+
+    private static String trimToNull(String value) {
+        return value.isBlank() ? null : value.trim();
+    }
+
+    private User getPublishingProvider(String email) {
         User provider = getProvider(email);
         if (provider.getOrganisation() == null) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Prestador sem organização associada");
@@ -65,27 +135,16 @@ public class ProviderServiceStatusService {
         if (!provider.getOrganisation().isVerified()) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "A organização do prestador não está verificada");
         }
+        return provider;
+    }
 
+    private SupportService getOwnedServiceForUpdate(User provider, UUID serviceId) {
         SupportService supportService = supportServiceRepository.findByIdForUpdate(serviceId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Serviço não encontrado"));
         if (!supportService.getOrganisation().getId().equals(provider.getOrganisation().getId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Não pode atualizar este serviço");
         }
-
-        var before = ServiceAuditRecorder.Snapshot.of(supportService);
-        Instant validUntil = requireFutureValidity(request.validUntil());
-        String operatingHours = request.operatingHours() == null
-                ? supportService.getOperatingHours()
-                : request.operatingHours().trim();
-        String officialNotice = request.officialNotice() == null
-                ? supportService.getOfficialNotice()
-                : request.officialNotice().trim();
-        supportService.updateStatus(request.status(), operatingHours, officialNotice, validUntil);
-        if (request.accessibilityTags() != null) {
-            supportService.updateAccessibilityTags(AccessibilityTags.parse(request.accessibilityTags()));
-        }
-        auditRecorder.record(provider, serviceId, before, ServiceAuditRecorder.Snapshot.of(supportService));
-        return responseMapper.toResponse(supportService);
+        return supportService;
     }
 
     private Instant requireFutureValidity(Instant requested) {

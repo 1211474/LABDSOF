@@ -23,6 +23,7 @@ import {
   login,
   removeCareRecipient,
   removeEmergencyContact,
+  removeProviderServiceInformation,
   setOrganisationVerification,
   updateCareRecipient,
   updateCaregiverProfile,
@@ -184,7 +185,8 @@ const AUDIT_FIELD_LABELS = {
   OPERATING_HOURS: 'Horário',
   OFFICIAL_NOTICE: 'Aviso oficial',
   ACCESSIBILITY_TAGS: 'Acessibilidade',
-  VALID_UNTIL: 'Validade'
+  VALID_UNTIL: 'Validade',
+  CONTACT_PHONE: 'Telefone'
 }
 
 const NOTIFICATION_STATUS_LABELS = {
@@ -250,6 +252,52 @@ function StatusBadge({ service }) {
       {statusLabel(service)}
     </span>
   )
+}
+
+// What a provider can withdraw. The telephone is not here: every service must stay contactable.
+const REMOVABLE_FIELDS = {
+  STATUS: {
+    label: 'estado',
+    isPublished: (service) => service.currentStatus !== 'UNKNOWN',
+    clear: (form) => { form.elements.status.value = 'UNKNOWN' }
+  },
+  OPERATING_HOURS: {
+    label: 'horário',
+    isPublished: (service) => Boolean(service.operatingHours),
+    clear: (form) => { form.elements.operatingHours.value = '' }
+  },
+  ACCESSIBILITY_TAGS: {
+    label: 'acessibilidade',
+    isPublished: (service) => Boolean(service.accessibilityTags?.length),
+    clear: (form) => form.querySelectorAll('[name="accessibilityTags"]').forEach((input) => { input.checked = false })
+  },
+  OFFICIAL_NOTICE: {
+    label: 'aviso oficial',
+    isPublished: (service) => Boolean(service.officialNotice),
+    clear: (form) => { form.elements.officialNotice.value = '' }
+  }
+}
+
+const PHONE_PATTERN = /^[+0-9][0-9 ()-]{6,38}$/
+
+function RemovePublishedField({ field, service, disabled, onRemove }) {
+  const { label, isPublished } = REMOVABLE_FIELDS[field]
+  if (!service.verified || !isPublished(service)) return null
+
+  return (
+    <button
+      className="min-h-12 justify-self-start rounded-lg border-2 border-red-700 bg-white px-4 py-2 font-bold text-red-900 hover:bg-red-50 disabled:opacity-60"
+      type="button"
+      disabled={disabled}
+      onClick={(event) => void onRemove(event.currentTarget.form, service, field)}
+    >
+      Remover {label}
+    </button>
+  )
+}
+
+function OperatingHours({ service }) {
+  return service.operatingHours || 'Horário não indicado — confirme por telefone'
 }
 
 function ExpiredWarning({ service }) {
@@ -1033,7 +1081,7 @@ export default function App() {
   const [providerServicesError, setProviderServicesError] = useState('')
   const [providerSaveError, setProviderSaveError] = useState(null)
   const [providerSavingId, setProviderSavingId] = useState(null)
-  const [providerStatusMessage, setProviderStatusMessage] = useState('')
+  const [providerStatusMessage, setProviderStatusMessage] = useState(null)
 
   const [type, setType] = useState('')
   const [location, setLocation] = useState('')
@@ -1195,7 +1243,7 @@ export default function App() {
       setProviderServices(null)
       setProviderServicesError('')
       setProviderSaveError(null)
-      setProviderStatusMessage('')
+      setProviderStatusMessage(null)
       return
     }
 
@@ -1543,11 +1591,48 @@ export default function App() {
     }
   }
 
+  function showUpdatedService(updated) {
+    const replace = (current) => current.map((item) => item.id === updated.id ? updated : item)
+    setProviderServices(replace)
+    setServices(replace)
+    setServiceDetail((current) => current?.id === updated.id ? updated : current)
+  }
+
+  async function handleProviderFieldRemoval(form, service, field) {
+    const { label, clear } = REMOVABLE_FIELDS[field]
+    if (!window.confirm(`Remover ${label} de ${service.name}? Os cuidadores deixam de ver esta informação.`)) return
+    setProviderStatusMessage(null)
+    setProviderSaveError(null)
+    setProviderSavingId(service.id)
+
+    try {
+      const updated = await removeProviderServiceInformation(service.id, field)
+      // Only the removed input is cleared, so other edits that are not saved yet stay as they are.
+      clear(form)
+      showUpdatedService(updated)
+      setProviderStatusMessage({ serviceId: service.id, text: `${updated.name}: informação removida (${label}).` })
+    } catch (requestError) {
+      setProviderSaveError({ serviceId: service.id, message: requestError.message })
+    } finally {
+      setProviderSavingId(null)
+    }
+  }
+
   async function handleProviderStatusSave(event, service) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
-    setProviderStatusMessage('')
+    setProviderStatusMessage(null)
     setProviderSaveError(null)
+
+    const contactPhone = form.get('contactPhone').trim()
+    const phoneChanged = contactPhone !== service.contactPhone
+    if (phoneChanged && !PHONE_PATTERN.test(contactPhone)) {
+      setProviderSaveError({
+        serviceId: service.id,
+        message: 'Indique um telefone válido, por exemplo +351 220 000 001.'
+      })
+      return
+    }
 
     const validUntil = new Date(form.get('validUntil'))
     if (Number.isNaN(validUntil.getTime()) || validUntil <= new Date()) {
@@ -1566,16 +1651,11 @@ export default function App() {
         operatingHours: form.get('operatingHours').trim(),
         officialNotice: form.get('officialNotice').trim(),
         accessibilityTags: form.getAll('accessibilityTags'),
-        validUntil: validUntil.toISOString()
+        validUntil: validUntil.toISOString(),
+        ...(phoneChanged ? { contactPhone } : {})
       })
-      setProviderServices((current) => current.map((item) => (
-        item.id === updated.id ? updated : item
-      )))
-      setServices((current) => current.map((item) => (
-        item.id === updated.id ? updated : item
-      )))
-      setServiceDetail((current) => current?.id === updated.id ? updated : current)
-      setProviderStatusMessage(`${updated.name}: estado oficial guardado.`)
+      showUpdatedService(updated)
+      setProviderStatusMessage({ serviceId: service.id, text: `${updated.name}: estado oficial guardado.` })
     } catch (requestError) {
       setProviderSaveError({ serviceId: service.id, message: requestError.message })
     } finally {
@@ -2856,9 +2936,6 @@ export default function App() {
             <p className="mt-4">Nenhum serviço está associado à sua organização.</p>
           ) : (
             <div className="mt-4 space-y-4">
-              {providerStatusMessage ? (
-                <p className="font-semibold text-emerald-950" role="status">{providerStatusMessage}</p>
-              ) : null}
               {providerServices.map((service) => (
                 <form
                   key={service.id}
@@ -2886,12 +2963,25 @@ export default function App() {
                       <option value="UNKNOWN">Estado desconhecido</option>
                     </select>
                   </label>
+                  <RemovePublishedField field="STATUS" service={service} disabled={providerSavingId !== null} onRemove={handleProviderFieldRemoval} />
                   <label className="grid gap-1">
                     Horário
                     <input
                       name="operatingHours"
-                      defaultValue={service.operatingHours}
+                      defaultValue={service.operatingHours ?? ''}
                       maxLength="120"
+                      className="min-h-12 rounded-lg border-2 border-slate-500 px-3"
+                    />
+                  </label>
+                  <RemovePublishedField field="OPERATING_HOURS" service={service} disabled={providerSavingId !== null} onRemove={handleProviderFieldRemoval} />
+                  <label className="grid gap-1">
+                    Telefone do serviço
+                    <input
+                      name="contactPhone"
+                      type="tel"
+                      defaultValue={service.contactPhone}
+                      maxLength="39"
+                      required
                       className="min-h-12 rounded-lg border-2 border-slate-500 px-3"
                     />
                   </label>
@@ -2912,6 +3002,7 @@ export default function App() {
                       ))}
                     </div>
                   </fieldset>
+                  <RemovePublishedField field="ACCESSIBILITY_TAGS" service={service} disabled={providerSavingId !== null} onRemove={handleProviderFieldRemoval} />
                   <label className="grid gap-1">
                     Aviso oficial
                     <textarea
@@ -2922,6 +3013,7 @@ export default function App() {
                       className="rounded-lg border-2 border-slate-500 px-3 py-2"
                     />
                   </label>
+                  <RemovePublishedField field="OFFICIAL_NOTICE" service={service} disabled={providerSavingId !== null} onRemove={handleProviderFieldRemoval} />
                   <div className="grid gap-1">
                     <label htmlFor={`valid-until-${service.id}`}>Informação válida até</label>
                     <input
@@ -2939,6 +3031,9 @@ export default function App() {
                       Depois desta data, os cuidadores são avisados de que a informação pode estar desatualizada.
                     </p>
                   </div>
+                  {providerStatusMessage?.serviceId === service.id ? (
+                    <p className="font-semibold text-emerald-950" role="status">{providerStatusMessage.text}</p>
+                  ) : null}
                   {providerSaveError?.serviceId === service.id ? (
                     <p className="font-semibold text-red-950" role="alert">{providerSaveError.message}</p>
                   ) : null}
@@ -3084,7 +3179,7 @@ export default function App() {
               <dl className="mt-4 grid gap-2 sm:grid-cols-2">
                 <div>
                   <dt className="font-semibold">Horário</dt>
-                  <dd>{serviceDetail.operatingHours}</dd>
+                  <dd><OperatingHours service={serviceDetail} /></dd>
                 </div>
                 {serviceDetail.accessibilityTags?.length ? (
                   <div>
@@ -3217,7 +3312,7 @@ export default function App() {
                 <dl className="mt-4 grid gap-2 sm:grid-cols-2">
                   <div>
                     <dt className="font-semibold">Horário</dt>
-                    <dd>{service.operatingHours}</dd>
+                    <dd><OperatingHours service={service} /></dd>
                   </div>
                   {service.accessibilityTags?.length ? (
                     <div>

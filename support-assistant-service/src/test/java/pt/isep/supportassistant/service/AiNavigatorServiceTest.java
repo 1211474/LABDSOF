@@ -103,6 +103,18 @@ class AiNavigatorServiceTest {
     }
 
     @Test
+    void saysThatRemovedHoursAreNotIndicated() {
+        CareServiceDto known = service("Farmácia Atual", "PHARMACY", "Boavista", "UNKNOWN");
+        CareServiceDto withoutHours = new CareServiceDto(known.id(), known.organisationId(), known.name(),
+                "PHARMACY", "Boavista", null, "UNKNOWN", known.contactPhone(), true, known.lastUpdated(), false);
+        when(carePlatformClient.fetchServices(eq("PHARMACY"), isNull())).thenReturn(List.of(withoutHours));
+
+        assertThat(aiNavigatorService.navigate("farmácias na Boavista").answer())
+                .contains("horário: não indicado", known.contactPhone())
+                .doesNotContain("null");
+    }
+
+    @Test
     void doesNotWarnWhenInformationIsStillValid() {
         when(carePlatformClient.fetchServices(eq("PHARMACY"), isNull()))
                 .thenReturn(List.of(service("Farmácia Atual", "PHARMACY", "Boavista", "OPEN")));

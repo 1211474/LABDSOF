@@ -3,9 +3,12 @@ package pt.isep.careplatform.service;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
+import pt.isep.careplatform.dto.RemovableServiceField;
 import pt.isep.careplatform.dto.ServiceResponse;
 import pt.isep.careplatform.dto.ServiceStatusUpdateRequest;
+import pt.isep.careplatform.entity.AccessibilityTag;
 import pt.isep.careplatform.entity.Organisation;
+import pt.isep.careplatform.entity.ServiceAuditField;
 import pt.isep.careplatform.entity.ServiceStatus;
 import pt.isep.careplatform.entity.ServiceType;
 import pt.isep.careplatform.entity.SupportService;
@@ -19,12 +22,19 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class ProviderServiceStatusServiceTest {
@@ -35,6 +45,7 @@ class ProviderServiceStatusServiceTest {
     private final UUID serviceId = UUID.randomUUID();
     private SupportService supportService;
     private ProviderServiceStatusService service;
+    private final ServiceAuditRecorder auditRecorder = mock(ServiceAuditRecorder.class);
 
     @BeforeEach
     void setUp() {
@@ -52,7 +63,7 @@ class ProviderServiceStatusServiceTest {
         Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
         service = new ProviderServiceStatusService(
                 users, services, new ServiceResponseMapper(clock, Duration.ofDays(30)),
-                mock(ServiceAuditRecorder.class), clock);
+                auditRecorder, clock);
     }
 
     @Test
@@ -91,6 +102,55 @@ class ProviderServiceStatusServiceTest {
         assertNull(supportService.getValidUntil());
     }
 
+    @Test
+    void removingAFieldKeepsTheOthersAndThePeriodThatAlreadyApplied() {
+        setLastUpdated(NOW.minus(Duration.ofDays(10)));
+        supportService.updateAccessibilityTags(Set.of(AccessibilityTag.HEARING_ASSISTANCE));
+        setLastUpdated(NOW.minus(Duration.ofDays(10)));
+
+        ServiceResponse response = remove(RemovableServiceField.OPERATING_HOURS);
+
+        assertNull(response.operatingHours());
+        assertEquals(ServiceStatus.OPEN, response.currentStatus());
+        assertEquals("+351220000000", response.contactPhone());
+        assertEquals(1, response.accessibilityTags().size());
+        assertEquals(NOW.plus(Duration.ofDays(20)), response.validUntil());
+        // The unchanged period is not reported as a change made by the provider.
+        verify(auditRecorder).record(any(), eq(serviceId),
+                argThat(before -> before.values().containsKey(ServiceAuditField.VALID_UNTIL)
+                        && before.values().containsKey(ServiceAuditField.OPERATING_HOURS)),
+                argThat(after -> after.values().containsKey(ServiceAuditField.VALID_UNTIL)
+                        && !after.values().containsKey(ServiceAuditField.OPERATING_HOURS)));
+    }
+
+    @Test
+    void expiredInformationStaysExpiredAfterARemoval() {
+        setLastUpdated(NOW.minus(Duration.ofDays(40)));
+
+        assertTrue(remove(RemovableServiceField.STATUS).expired());
+        assertEquals(ServiceStatus.UNKNOWN, supportService.getCurrentStatus());
+    }
+
+    @Test
+    void removingWhatIsNotPublishedChangesAndRecordsNothing() {
+        Instant lastUpdated = NOW.minus(Duration.ofDays(5));
+        setLastUpdated(lastUpdated);
+
+        remove(RemovableServiceField.OFFICIAL_NOTICE, RemovableServiceField.ACCESSIBILITY_TAGS);
+
+        assertEquals(lastUpdated, supportService.getLastUpdated());
+        assertNull(supportService.getValidUntil());
+        verifyNoInteractions(auditRecorder);
+    }
+
+    private void setLastUpdated(Instant lastUpdated) {
+        ReflectionTestUtils.setField(supportService, "lastUpdated", lastUpdated);
+    }
+
+    private ServiceResponse remove(RemovableServiceField... fields) {
+        return service.removeInformation(serviceId, EMAIL, Set.of(fields));
+    }
+
     private void assertRejected(Instant validUntil, String message) {
         assertEquals(message,
                 assertThrows(InvalidValidityPeriodException.class, () -> update(validUntil)).getMessage());
@@ -98,6 +158,6 @@ class ProviderServiceStatusServiceTest {
 
     private ServiceResponse update(Instant validUntil) {
         return service.updateStatus(serviceId, EMAIL,
-                new ServiceStatusUpdateRequest(ServiceStatus.CLOSED, null, null, null, validUntil));
+                new ServiceStatusUpdateRequest(ServiceStatus.CLOSED, null, null, null, validUntil, null));
     }
 }

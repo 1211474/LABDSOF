@@ -10,6 +10,7 @@ import {
   fetchServiceAudit,
   fetchVolunteerProfile,
   setOrganisationVerification,
+  removeProviderServiceInformation,
   updateOrganisationDetails,
   updateProviderServiceStatus,
   updateVolunteerProfile
@@ -218,6 +219,29 @@ describe('provider service update', () => {
   })
 })
 
+describe('provider information removal', () => {
+  afterEach(() => {
+    window.localStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  it('removes one field and reports a failure', async () => {
+    window.localStorage.setItem('carebnb.token', 'provider-token')
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: 'service-1', operatingHours: null }) })
+      .mockResolvedValueOnce({ ok: false, json: async () => ({}) })
+
+    await expect(removeProviderServiceInformation('service-1', 'OPERATING_HOURS'))
+      .resolves.toEqual({ id: 'service-1', operatingHours: null })
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/v1/services/service-1/provider-information?fields=OPERATING_HOURS',
+      { method: 'DELETE', headers: { Authorization: 'Bearer provider-token' } }
+    )
+    await expect(removeProviderServiceInformation('service-1', 'STATUS'))
+      .rejects.toThrow('Não foi possível remover a informação.')
+  })
+})
+
 describe('provider organisation assignment', () => {
   afterEach(() => {
     vi.restoreAllMocks()
@@ -323,6 +347,30 @@ describe('updateOrganisationDetails', () => {
       '/api/v1/volunteers/vol-1',
       expect.objectContaining({ method: 'PATCH', body: JSON.stringify(payload) })
     )
+  })
+})
+
+describe('fetchServiceAudit', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    window.localStorage.clear()
+  })
+
+  it('requests the history of a service with the admin token', async () => {
+    window.localStorage.setItem('carebnb.token', 'admin-token')
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => [{ id: 'entry-1' }] })
+
+    await expect(fetchServiceAudit('service-1')).resolves.toEqual([{ id: 'entry-1' }])
+    expect(global.fetch).toHaveBeenCalledWith('/api/v1/admin/services/service-1/audit', {
+      headers: { Authorization: 'Bearer admin-token' }
+    })
+  })
+
+  it('reports a rejected request', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 403, json: async () => ({}) })
+
+    await expect(fetchServiceAudit('service-1'))
+      .rejects.toThrow('Não foi possível carregar o histórico de alterações.')
   })
 })
 

@@ -103,6 +103,19 @@ class ServiceAuditRecorderTest {
         assertValues(entry, ServiceAuditAction.CONFIRM, null, null);
     }
 
+    @Test
+    void recordsAStatusThatIsNoLongerKnownAsRemovedAndKeepsPhoneValues() {
+        List<ServiceAuditEntry> entries = record(() -> {
+            service.updateStatus(ServiceStatus.UNKNOWN, service.getOperatingHours(), null, null);
+            service.updateContactPhone("+351220000009");
+        });
+
+        assertEquals(List.of(ServiceAuditField.STATUS, ServiceAuditField.CONTACT_PHONE),
+                entries.stream().map(ServiceAuditEntry::getField).toList());
+        assertValues(entries.get(0), ServiceAuditAction.REMOVE, "OPEN", null);
+        assertValues(entries.get(1), ServiceAuditAction.UPDATE, "+351220000000", "+351220000009");
+    }
+
     private void notice(String notice) {
         service.updateStatus(service.getCurrentStatus(), service.getOperatingHours(), notice, null);
     }
