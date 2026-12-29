@@ -12,6 +12,9 @@ import pt.isep.careplatform.entity.UserRole;
 import pt.isep.careplatform.repository.SupportServiceRepository;
 import pt.isep.careplatform.repository.UserRepository;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
@@ -19,18 +22,23 @@ import java.util.UUID;
 @Transactional
 public class ProviderServiceStatusService {
 
+    private static final Instant MAX_VALIDITY = Instant.parse("9999-12-31T23:59:59.999999Z");
+
     private final UserRepository userRepository;
     private final SupportServiceRepository supportServiceRepository;
     private final ServiceResponseMapper responseMapper;
+    private final Clock clock;
 
     public ProviderServiceStatusService(
             UserRepository userRepository,
             SupportServiceRepository supportServiceRepository,
-            ServiceResponseMapper responseMapper
+            ServiceResponseMapper responseMapper,
+            Clock clock
     ) {
         this.userRepository = userRepository;
         this.supportServiceRepository = supportServiceRepository;
         this.responseMapper = responseMapper;
+        this.clock = clock;
     }
 
     @Transactional(readOnly = true)
@@ -61,17 +69,33 @@ public class ProviderServiceStatusService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Não pode atualizar este serviço");
         }
 
+        Instant validUntil = requireFutureValidity(request.validUntil());
         String operatingHours = request.operatingHours() == null
                 ? supportService.getOperatingHours()
                 : request.operatingHours().trim();
         String officialNotice = request.officialNotice() == null
                 ? supportService.getOfficialNotice()
                 : request.officialNotice().trim();
-        supportService.updateStatus(request.status(), operatingHours, officialNotice);
+        supportService.updateStatus(request.status(), operatingHours, officialNotice, validUntil);
         if (request.accessibilityTags() != null) {
             supportService.updateAccessibilityTags(AccessibilityTags.parse(request.accessibilityTags()));
         }
         return responseMapper.toResponse(supportService);
+    }
+
+    private Instant requireFutureValidity(Instant requested) {
+        if (requested == null) {
+            throw new InvalidValidityPeriodException("Indique até quando esta informação é válida.");
+        }
+        // PostgreSQL stores microseconds, so compare the value that will actually be saved.
+        Instant validUntil = requested.truncatedTo(ChronoUnit.MICROS);
+        if (!validUntil.isAfter(clock.instant())) {
+            throw new InvalidValidityPeriodException("A data de validade tem de ser no futuro.");
+        }
+        if (validUntil.isAfter(MAX_VALIDITY)) {
+            throw new InvalidValidityPeriodException("A data de validade é demasiado distante.");
+        }
+        return validUntil;
     }
 
     private User getProvider(String email) {
