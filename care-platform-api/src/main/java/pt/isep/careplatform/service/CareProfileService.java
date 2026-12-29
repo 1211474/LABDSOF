@@ -33,6 +33,7 @@ public class CareProfileService {
     private final CareRecipientRepository recipientRepository;
     private final EmergencyContactRepository emergencyContactRepository;
     private final UserRepository userRepository;
+    private final CareProfileAccessService accessService;
     private final NotificationOutboxRepository outboxRepository;
     private final Clock clock;
 
@@ -41,6 +42,7 @@ public class CareProfileService {
             CareRecipientRepository recipientRepository,
             EmergencyContactRepository emergencyContactRepository,
             UserRepository userRepository,
+            CareProfileAccessService accessService,
             NotificationOutboxRepository outboxRepository,
             Clock clock
     ) {
@@ -48,6 +50,7 @@ public class CareProfileService {
         this.recipientRepository = recipientRepository;
         this.emergencyContactRepository = emergencyContactRepository;
         this.userRepository = userRepository;
+        this.accessService = accessService;
         this.outboxRepository = outboxRepository;
         this.clock = clock;
     }
@@ -70,7 +73,7 @@ public class CareProfileService {
 
     @Transactional
     public CaregiverProfileResponse update(String email, UUID caregiverId, CaregiverProfileRequest request) {
-        Caregiver caregiver = ownedCaregiver(email, caregiverId);
+        Caregiver caregiver = accessService.accessibleCaregiver(email, caregiverId);
         caregiver.update(
                 request.displayName().trim(),
                 request.phoneNumber().trim(),
@@ -86,9 +89,15 @@ public class CareProfileService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Perfil do cuidador não encontrado"));
     }
 
+    /** For the caregiver or a family member with access (US26). */
+    @Transactional(readOnly = true)
+    public CaregiverProfileResponse get(String email, UUID caregiverId) {
+        return profileResponse(accessService.accessibleCaregiver(email, caregiverId));
+    }
+
     @Transactional
     public CareRecipientResponse addRecipient(String email, UUID caregiverId, CareRecipientRequest request) {
-        Caregiver caregiver = ownedCaregiver(email, caregiverId);
+        Caregiver caregiver = accessService.accessibleCaregiver(email, caregiverId);
         CareRecipient recipient = recipientRepository.save(
                 new CareRecipient(caregiver, request.displayName().trim(), AccessibilityTags.parse(request.coarseAccessibilityTags()))
         );
@@ -102,7 +111,7 @@ public class CareProfileService {
             UUID recipientId,
             CareRecipientRequest request
     ) {
-        Caregiver caregiver = ownedCaregiver(email, caregiverId);
+        Caregiver caregiver = accessService.accessibleCaregiver(email, caregiverId);
         CareRecipient recipient = ownedRecipient(caregiver, recipientId);
         recipient.update(request.displayName().trim(), AccessibilityTags.parse(request.coarseAccessibilityTags()));
         return CareRecipientResponse.from(recipient);
@@ -110,13 +119,13 @@ public class CareProfileService {
 
     @Transactional
     public void removeRecipient(String email, UUID caregiverId, UUID recipientId) {
-        Caregiver caregiver = ownedCaregiver(email, caregiverId);
+        Caregiver caregiver = accessService.accessibleCaregiver(email, caregiverId);
         recipientRepository.delete(ownedRecipient(caregiver, recipientId));
     }
 
     @Transactional
     public EmergencyContactResponse addEmergencyContact(String email, UUID caregiverId, EmergencyContactRequest request) {
-        Caregiver caregiver = ownedCaregiver(email, caregiverId);
+        Caregiver caregiver = accessService.accessibleCaregiver(email, caregiverId);
         EmergencyContact contact = emergencyContactRepository.save(new EmergencyContact(
                 caregiver,
                 request.displayName().trim(),
@@ -134,7 +143,7 @@ public class CareProfileService {
             UUID contactId,
             EmergencyContactRequest request
     ) {
-        Caregiver caregiver = ownedCaregiver(email, caregiverId);
+        Caregiver caregiver = accessService.accessibleCaregiver(email, caregiverId);
         EmergencyContact contact = ownedEmergencyContact(caregiver, contactId);
         contact.update(request.displayName().trim(), request.phoneNumber().trim(), trimOrNull(request.relationship()),
                 trimOrNull(request.email()));
@@ -143,7 +152,7 @@ public class CareProfileService {
 
     @Transactional
     public void removeEmergencyContact(String email, UUID caregiverId, UUID contactId) {
-        Caregiver caregiver = ownedCaregiver(email, caregiverId);
+        Caregiver caregiver = accessService.accessibleCaregiver(email, caregiverId);
         EmergencyContact contact = ownedEmergencyContact(caregiver, contactId);
         for (NotificationOutbox notification : outboxRepository.findByContactForUpdate(contact.getId())) {
             // The caregiver must see that nobody was told about a request whose contact is gone.
@@ -152,15 +161,6 @@ public class CareProfileService {
             }
         }
         emergencyContactRepository.delete(contact);
-    }
-
-    private Caregiver ownedCaregiver(String email, UUID caregiverId) {
-        Caregiver caregiver = caregiverRepository.findById(caregiverId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Perfil do cuidador não encontrado"));
-        if (!caregiver.getUser().getEmail().equalsIgnoreCase(email)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Não pode aceder a este perfil");
-        }
-        return caregiver;
     }
 
     private User caregiverUser(String email) {
