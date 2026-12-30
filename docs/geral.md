@@ -865,7 +865,7 @@ Stories added after the original ClickUp backlog snapshot. They are not included
 
 | ID | Epic | Title | User Story Description | Priority (MoSCoW) | Estimate (Pts) |
 | ---| ---| ---| ---| ---| --- |
-| US46 | E9 | Request support from volunteers | As a caregiver, I want to ask volunteers in my district for support when my usual network fails. | Should | — |
+| US46 | E9 | Request support from volunteers | As a caregiver, I want to ask volunteers in my district for support when my usual network fails. | Must | 5 |
 | US50 | E9 | Cancel and expire requests | As a caregiver, I want to cancel a request I no longer need, and old requests to expire on their own. | Should | 3 |
 
 ## Summary by epic
