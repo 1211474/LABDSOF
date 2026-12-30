@@ -62,7 +62,8 @@ class ProviderServiceStatusServiceTest {
 
         Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
         service = new ProviderServiceStatusService(
-                users, services, new ServiceResponseMapper(clock, Duration.ofDays(30)),
+                users, services, new ServiceResponseMapper(
+                        clock, Duration.ofDays(30), mock(CommunityReportSummaries.class)),
                 auditRecorder, clock);
     }
 

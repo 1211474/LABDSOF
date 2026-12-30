@@ -30,6 +30,7 @@ import {
   fetchVolunteerProfile,
   removeProviderServiceInformation,
   setOrganisationVerification,
+  submitCommunityReport,
   updateCareRecipient,
   updateCaregiverProfile,
   updateEmergencyContact,
@@ -129,6 +130,15 @@ const ACCESSIBILITY_TAGS = [
 ]
 
 const ACCESSIBILITY_TAG_LABELS = Object.fromEntries(ACCESSIBILITY_TAGS)
+
+const COMMUNITY_REPORT_CATEGORIES = [
+  ['CLOSED', 'Está fechado'],
+  ['DIFFERENT_HOURS', 'O horário é diferente do indicado'],
+  ['NO_ANSWER', 'Não atende o telefone'],
+  ['NO_CAPACITY', 'Não tem vagas']
+]
+
+const COMMUNITY_REPORT_LABELS = Object.fromEntries(COMMUNITY_REPORT_CATEGORIES)
 
 const SUPPORT_TASK_CATEGORIES = [
   ['PHARMACY_PICKUP', 'Recolha na farmácia'],
@@ -316,6 +326,26 @@ function ExpiredWarning({ service }) {
       <p className="mt-1">
         Última atualização: {formatDate(service.lastUpdated)}. Ligue para confirmar antes de contar com este serviço.
       </p>
+    </div>
+  )
+}
+
+/** Warnings from other caregivers (US28), kept visibly apart from the official status. */
+function CommunityReports({ service }) {
+  if (!service.communityReports?.length) return null
+
+  return (
+    <div className="mt-4 rounded-xl border-2 border-dashed border-violet-800 bg-violet-50 p-4 text-violet-950" data-testid="community-reports">
+      <p className="font-bold">Avisos de outros cuidadores (não oficiais)</p>
+      <ul className="mt-1 list-disc space-y-1 pl-5">
+        {service.communityReports.map(({ category, count, lastReportedAt }) => (
+          <li key={category}>
+            {COMMUNITY_REPORT_LABELS[category] ?? category}: {count === 1 ? '1 cuidador' : `${count} cuidadores`},
+            último aviso em {formatDate(lastReportedAt)}
+          </li>
+        ))}
+      </ul>
+      <p className="mt-1">Estes avisos não foram verificados. Ligue para confirmar.</p>
     </div>
   )
 }
@@ -638,6 +668,55 @@ function Feedback({ value }) {
   return value.error
     ? <p className="mt-3 font-semibold text-red-950" role="alert">{value.error}</p>
     : <p className="mt-3 font-semibold text-emerald-950" role="status">{value.success}</p>
+}
+
+/** Lets a caregiver warn others about a service (US28). Fixed reasons only, so no personal details are sent. */
+function CommunityReportForm({ service, onReported }) {
+  const [saving, setSaving] = useState(false)
+  const [feedback, setFeedback] = useState(null)
+
+  async function handleSubmit(event) {
+    event.preventDefault()
+    const category = new FormData(event.currentTarget).get('category')
+    if (!category) {
+      setFeedback({ error: 'Escolha o que se passa com este serviço.' })
+      return
+    }
+    setSaving(true)
+    setFeedback(null)
+
+    try {
+      onReported(await submitCommunityReport(service.id, category))
+      setFeedback({ success: 'Obrigado. O seu aviso já está visível para outros cuidadores.' })
+    } catch (requestError) {
+      setFeedback({ error: requestError.message })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <form className="mt-6 rounded-xl border-2 border-slate-300 p-4" onSubmit={handleSubmit}>
+      <fieldset>
+        <legend className="text-lg font-bold">Avisar outros cuidadores</legend>
+        <p className="mt-1">
+          O que se passa com este serviço? O seu nome não é mostrado. Um novo aviso substitui o seu aviso anterior.
+        </p>
+        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+          {COMMUNITY_REPORT_CATEGORIES.map(([value, label]) => (
+            <label key={value} className="flex min-h-12 items-center gap-3 rounded-xl border-2 border-slate-300 px-4 py-2 font-semibold">
+              <input className="h-5 w-5" type="radio" name="category" value={value} />
+              {label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <button className={`mt-4 ${PRIMARY_BUTTON_CLASS}`} type="submit" disabled={saving}>
+        {saving ? 'A enviar...' : 'Enviar aviso'}
+      </button>
+      <Feedback value={feedback} />
+    </form>
+  )
 }
 
 /** Where a caregiver chooses which family members can open their profile. */
@@ -2646,7 +2725,8 @@ export default function App() {
   }
 
   function showUpdatedService(updated) {
-    const replace = (current) => current.map((item) => item.id === updated.id ? updated : item)
+    // The provider's own list is null for everyone else.
+    const replace = (current) => current?.map((item) => item.id === updated.id ? updated : item) ?? current
     setProviderServices(replace)
     setServices(replace)
     setServiceDetail((current) => current?.id === updated.id ? updated : current)
@@ -4271,6 +4351,7 @@ export default function App() {
               </div>
 
               <ExpiredWarning service={serviceDetail} />
+              <CommunityReports service={serviceDetail} />
 
               <dl className="mt-4 grid gap-2 sm:grid-cols-2">
                 <div>
@@ -4324,6 +4405,10 @@ export default function App() {
               <p className="mt-6 rounded-xl border-2 border-amber-700 bg-amber-50 p-4 font-semibold text-amber-950">
                 A disponibilidade em tempo real não é garantida. Confirme sempre diretamente por telefone.
               </p>
+
+              {authUser?.role === 'CAREGIVER' ? (
+                <CommunityReportForm key={serviceDetail.id} service={serviceDetail} onReported={showUpdatedService} />
+              ) : null}
             </article>
           ) : null}
         </section>
@@ -4404,6 +4489,7 @@ export default function App() {
                 </div>
 
                 <ExpiredWarning service={service} />
+                <CommunityReports service={service} />
 
                 <dl className="mt-4 grid gap-2 sm:grid-cols-2">
                   <div>

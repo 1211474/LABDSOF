@@ -23,6 +23,21 @@ export async function fetchServiceDetails(serviceId) {
   return response.json()
 }
 
+/** Returns the service with its updated community reports. */
+export async function submitCommunityReport(serviceId, category) {
+  const response = await fetch(apiUrl(`/api/v1/services/${serviceId}/community-reports`), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authenticatedHeaders()
+    },
+    body: JSON.stringify({ category })
+  })
+  if (response.status === 401) throw new Error('A sua sessão expirou. Inicie sessão novamente para enviar o aviso.')
+  if (!response.ok) throw new Error('Não foi possível enviar o aviso. Tente novamente.')
+  return response.json()
+}
+
 export async function fetchProviderServices() {
   const response = await fetch(apiUrl('/api/v1/services/provider/me'), {
     headers: authenticatedHeaders()

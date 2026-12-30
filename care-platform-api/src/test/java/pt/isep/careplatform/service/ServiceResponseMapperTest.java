@@ -15,10 +15,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 class ServiceResponseMapperTest {
 
     private static final Duration VALIDITY = Duration.ofDays(30);
+
+    private final CommunityReportSummaries communityReports = mock(CommunityReportSummaries.class);
 
     private final SupportService service = new SupportService(
             new Organisation("Test Pharmacy", true), "Test Pharmacy", ServiceType.PHARMACY, "Boavista",
@@ -50,12 +53,12 @@ class ServiceResponseMapperTest {
     @Test
     void rejectsAValidityPeriodThatIsNotPositive() {
         assertThrows(IllegalArgumentException.class,
-                () -> new ServiceResponseMapper(Clock.systemUTC(), Duration.ZERO));
+                () -> new ServiceResponseMapper(Clock.systemUTC(), Duration.ZERO, communityReports));
         assertThrows(IllegalArgumentException.class,
-                () -> new ServiceResponseMapper(Clock.systemUTC(), Duration.ofDays(-1)));
+                () -> new ServiceResponseMapper(Clock.systemUTC(), Duration.ofDays(-1), communityReports));
     }
 
     private ServiceResponseMapper mapperAt(Instant now) {
-        return new ServiceResponseMapper(Clock.fixed(now, ZoneOffset.UTC), VALIDITY);
+        return new ServiceResponseMapper(Clock.fixed(now, ZoneOffset.UTC), VALIDITY, communityReports);
     }
 }

@@ -1523,6 +1523,65 @@ describe('App', () => {
     expect(screen.queryByTestId('service-detail-source')).not.toBeInTheDocument()
   })
 
+  describe('community reports', () => {
+    const report = { category: 'CLOSED', count: 2, lastReportedAt: '2026-12-30T10:00:00Z' }
+
+    it('warns in the results and the details without changing the official status', async () => {
+      const reported = { ...services[0], communityReports: [report] }
+      global.fetch = vi.fn((url) => Promise.resolve({
+        ok: true,
+        json: async () => (url === `/api/v1/services/${reported.id}` ? reported : [reported])
+      }))
+      render(<App />)
+
+      const warning = await screen.findByTestId('community-reports')
+      expect(warning).toHaveTextContent(/não oficiais/)
+      expect(warning).toHaveTextContent(/Está fechado: 2 cuidadores/)
+      expect(screen.getByText('Estado Oficial')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: /ver detalhes/i }))
+      await screen.findByTestId('service-detail-source')
+      expect(screen.getByTestId('community-reports')).toHaveTextContent(/Está fechado/)
+      expect(screen.queryByRole('button', { name: 'Enviar aviso' })).not.toBeInTheDocument()
+    })
+
+    it('lets a caregiver report a problem and shows it straight away', async () => {
+      const detailUrl = `/api/v1/services/${services[0].id}`
+      let reportResponse = { ok: false, status: 500 }
+      await openDashboard({
+        profile: dashboardProfile,
+        searchServices: (url) => {
+          if (url === `${detailUrl}/community-reports`) return Promise.resolve(reportResponse)
+          return url === detailUrl ? services[0] : services
+        }
+      })
+      fireEvent.click(screen.getByRole('link', { name: 'Encontrar serviços' }))
+      fireEvent.click(await screen.findByRole('button', { name: /ver detalhes/i }))
+
+      const submit = await screen.findByRole('button', { name: 'Enviar aviso' })
+      fireEvent.click(submit)
+      expect(screen.getByRole('alert')).toHaveTextContent(/escolha o que se passa/i)
+      expect(global.fetch).not.toHaveBeenCalledWith(`${detailUrl}/community-reports`, expect.anything())
+
+      fireEvent.click(screen.getByRole('radio', { name: 'Está fechado' }))
+      fireEvent.click(submit)
+      expect(await screen.findByText(/não foi possível enviar o aviso/i)).toBeInTheDocument()
+      expect(screen.queryByTestId('community-reports')).not.toBeInTheDocument()
+
+      reportResponse = {
+        ok: true,
+        status: 200,
+        json: async () => ({ ...services[0], communityReports: [{ ...report, count: 1 }] })
+      }
+      fireEvent.click(submit)
+      expect(await screen.findByText(/o seu aviso já está visível/i)).toBeInTheDocument()
+      expect(screen.getByTestId('community-reports')).toHaveTextContent(/Está fechado: 1 cuidador,/)
+
+      fireEvent.click(screen.getByRole('button', { name: /voltar aos resultados/i }))
+      expect(screen.getByTestId('community-reports')).toBeInTheDocument()
+    })
+  })
+
   it('shows an error when the service detail request fails', async () => {
     global.fetch = vi.fn((url) => {
       if (url === `/api/v1/services/${services[0].id}`) {

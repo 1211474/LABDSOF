@@ -1216,6 +1216,34 @@ When the request targets another caregiver's identifier
 Then the backend must reject it as unauthorized (403 or scoped lookup failure)
 And US27 must never grant cross-account permissions, shared tokens or a new delegated-access role (US26 is separate functionality).
 
+### US28: Submit a community report
+
+> Proposed with the implementation, as the story had no acceptance criteria. To be confirmed by the team.
+
+```gherkin
+Given an authenticated caregiver viewing a service,
+When they choose one of the predefined problems and submit the report,
+Then other users must see the warning in the search results and the service details,
+And it must be labelled as unofficial, with the number of caregivers and the time of the last report.
+
+Given a service with community reports,
+When it is displayed or filtered,
+Then its official status, last update and audit history must remain unchanged,
+And the identity of the people who reported must not be exposed.
+
+Given a caregiver who already reported a service,
+When they submit another report about it,
+Then the new report must replace the previous one, so each person counts once.
+
+Given a report older than the configured period (24 hours by default),
+When the service is displayed,
+Then the report must no longer be shown.
+
+Given an anonymous visitor or a user without the caregiver role,
+When they submit a report,
+Then the backend must reject the operation as unauthorized.
+```
+
 ### US26: Grant a family member access to a care profile
 
 > Proposed with the implementation, as the story had no acceptance criteria. To be confirmed by the team.
