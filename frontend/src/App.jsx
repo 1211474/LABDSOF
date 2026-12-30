@@ -8,6 +8,7 @@ import {
   cancelSupportRequest,
   createCaregiverProfile,
   createSupportRequest,
+  createVolunteerSupportRequest,
   fetchAccessGrants,
   createVolunteerProfile,
   fetchCaregiverProfile,
@@ -136,6 +137,7 @@ const SUPPORT_TASK_CATEGORIES = [
   ['MEAL_PREPARATION', 'Preparação de refeições'],
   ['COMPANIONSHIP', 'Fazer companhia'],
   ['TRANSPORT', 'Transporte'],
+  ['SHOPPING', 'Compras'],
   ['OTHER_NON_MEDICAL', 'Outra tarefa não médica']
 ]
 
@@ -144,6 +146,7 @@ const SUPPORT_TASK_CATEGORY_LABELS = SUPPORT_TASK_LABELS
 
 const SUPPORT_REQUEST_STATUS_LABELS = {
   CREATED: 'Pedido criado',
+  OPEN: 'Aberto',
   NOTIFIED: 'Contacto notificado',
   NOTIFICATION_FAILED: 'Notificação não enviada',
   ACCEPTED: 'Aceite',
@@ -154,6 +157,7 @@ const SUPPORT_REQUEST_STATUS_LABELS = {
 
 const CANCELLABLE_SUPPORT_REQUEST_STATUSES = [
   'CREATED',
+  'OPEN',
   'NOTIFIED',
   'NOTIFICATION_FAILED',
   'ACCEPTED'
@@ -1501,6 +1505,128 @@ function VolunteerProfilePanel() {
   )
 }
 
+function volunteerRequestErrorMessage(status) {
+  if (status === 409) {
+    return 'Atingiu o limite de 3 pedidos abertos a voluntários. Cancele um em «Os meus pedidos de apoio» ou aguarde que expire antes de criar outro.'
+  }
+  if (status === 400) return 'Confirme o distrito, o tipo de apoio, a data e hora (no futuro) e a nota.'
+  if (status === 401 || status === 403) {
+    return 'A sua sessão não permite criar este pedido. Inicie sessão novamente como cuidador.'
+  }
+  return 'Não foi possível criar o pedido a voluntários. Tente novamente.'
+}
+
+function VolunteerSupportRequestForm({ onCreated }) {
+  const [district, setDistrict] = useState('')
+  const [supportType, setSupportType] = useState('')
+  const [neededAt, setNeededAt] = useState('')
+  const [note, setNote] = useState('')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState('')
+  const [created, setCreated] = useState(false)
+
+  async function handleSubmit(event) {
+    event.preventDefault()
+    setSending(true)
+    setError('')
+    setCreated(false)
+    try {
+      const request = await createVolunteerSupportRequest({
+        district,
+        supportType,
+        neededAt: new Date(neededAt).toISOString(),
+        note: note.trim() || null
+      })
+      onCreated(request)
+      setNeededAt('')
+      setNote('')
+      setCreated(true)
+    } catch (requestError) {
+      setError(volunteerRequestErrorMessage(requestError.status))
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const fieldClass = 'mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg'
+
+  return (
+    <form
+      className="mt-6 border-t-2 border-emerald-200 pt-5"
+      onSubmit={handleSubmit}
+      aria-labelledby="volunteer-request-title"
+    >
+      <h3 id="volunteer-request-title" className="text-xl font-bold">Pedir apoio a voluntários</h3>
+      <p className="mt-2 text-slate-800">
+        Para quando a sua rede habitual não pode ajudar. O pedido fica aberto no distrito escolhido,
+        sem garantia de que haja um voluntário disponível.
+      </p>
+      <p className="mt-3 rounded-xl border-2 border-red-800 bg-red-50 p-3 text-lg font-bold text-red-950">
+        Em caso de emergência ligue 112
+      </p>
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <label>
+          <span className="block font-semibold">Distrito</span>
+          <select className={fieldClass} value={district} onChange={(event) => setDistrict(event.target.value)} required>
+            <option value="" disabled>Selecione um distrito</option>
+            {PORTUGAL_DISTRICTS.map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span className="block font-semibold">Tipo de apoio</span>
+          <select className={fieldClass} value={supportType} onChange={(event) => setSupportType(event.target.value)} required>
+            <option value="" disabled>Selecione um tipo de apoio</option>
+            {VOLUNTEER_SUPPORT_TYPES.map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span className="block font-semibold">Data e hora</span>
+          <input
+            className={fieldClass}
+            type="datetime-local"
+            value={neededAt}
+            onChange={(event) => setNeededAt(event.target.value)}
+            min={formatLocalDateTime(new Date())}
+            required
+          />
+        </label>
+        <div>
+          <label className="block font-semibold" htmlFor="volunteer-request-note">Nota curta (opcional)</label>
+          <textarea
+            className={fieldClass}
+            id="volunteer-request-note"
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            maxLength={200}
+            rows={3}
+            aria-describedby="volunteer-request-note-hint"
+          />
+          <p id="volunteer-request-note-hint" className="mt-1 text-sm text-slate-700">
+            Até 200 caracteres. Não inclua dados de saúde nem dados pessoais (nomes, moradas ou telefones).
+          </p>
+        </div>
+      </div>
+      <button
+        className="mt-4 min-h-12 rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-60"
+        type="submit"
+        disabled={sending}
+      >
+        {sending ? 'A criar pedido...' : 'Criar pedido a voluntários'}
+      </button>
+      {error ? <p className="mt-3 font-semibold text-red-950" role="alert">{error}</p> : null}
+      {created ? (
+        <p className="mt-3 font-semibold text-emerald-950" role="status">
+          Pedido registado e aberto. Pode acompanhá-lo ou cancelá-lo em «Os meus pedidos de apoio», no Acesso rápido.
+        </p>
+      ) : null}
+    </form>
+  )
+}
+
 function AssignedSupportRequests() {
   const [requests, setRequests] = useState(null)
   const [error, setError] = useState('')
@@ -2338,7 +2464,9 @@ export default function App() {
     try {
       const updated = await cancelSupportRequest(request.id)
       setSupportRequests((current) => current.map((item) => item.id === updated.id ? updated : item))
-      setSupportRequestCancelMessage('Pedido cancelado. Quem foi contactado será notificado.')
+      setSupportRequestCancelMessage(request.audience === 'VOLUNTEERS'
+        ? 'Pedido cancelado.'
+        : 'Pedido cancelado. Quem foi contactado será notificado.')
     } catch (requestError) {
       if (requestError.status === 409) {
         await loadSupportRequests()
@@ -3211,9 +3339,16 @@ export default function App() {
                       {SUPPORT_REQUEST_STATUS_LABELS[request.status] ?? request.status}
                     </span>
                   </div>
-                  <p className="mt-2 text-sm text-slate-700">
-                    {NOTIFICATION_STATUS_LABELS[request.notification?.status] ?? 'Estado da notificação desconhecido.'}
-                  </p>
+                  {request.audience === 'VOLUNTEERS' ? (
+                    <div className="mt-2 text-sm text-slate-700">
+                      <p>Pedido a voluntários</p>
+                      {request.note ? <p className="break-words">Nota: {request.note}</p> : null}
+                    </div>
+                  ) : (
+                    <p className="mt-2 text-sm text-slate-700">
+                      {NOTIFICATION_STATUS_LABELS[request.notification?.status] ?? 'Estado da notificação desconhecido.'}
+                    </p>
+                  )}
                   {CANCELLABLE_SUPPORT_REQUEST_STATUSES.includes(request.status) ? (
                     <div className="mt-3">
                       <button
@@ -3926,6 +4061,11 @@ export default function App() {
                 </div>
               ) : null}
             </form>
+          ) : null}
+          {careProfile ? (
+            <VolunteerSupportRequestForm
+              onCreated={(request) => setSupportRequests((current) => [request, ...current])}
+            />
           ) : null}
         </section>
         {careProfile ? <FamilyAccess key={careProfile.id} caregiverId={careProfile.id} ownEmail={authUser.email} /> : null}

@@ -9,5 +9,6 @@ public enum SupportTaskCategory {
     MEAL_PREPARATION,
     COMPANIONSHIP,
     TRANSPORT,
+    SHOPPING,
     OTHER_NON_MEDICAL
 }

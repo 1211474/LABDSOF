@@ -27,6 +27,9 @@ class SupportRequestLifecycleTest {
         if (status == SupportRequestStatus.CREATED) {
             return request;
         }
+        if (status == SupportRequestStatus.OPEN) {
+            return volunteerRequest(null);
+        }
         if (status == SupportRequestStatus.CANCELLED) {
             request.cancel();
             return request;
@@ -50,6 +53,34 @@ class SupportRequestLifecycleTest {
         throw new IllegalArgumentException("Unexpected status " + status);
     }
 
+    private SupportRequest volunteerRequest(String note) {
+        return SupportRequest.forVolunteers(
+                caregiver, SupportTaskCategory.SHOPPING, District.EVORA, NEEDED_AT, note, CREATED_AT);
+    }
+
+    @Test
+    void volunteerRequestsStartOpenWithoutContactAndContactRequestsKeepTheirAudience() {
+        SupportRequest volunteer = volunteerRequest("Compras pequenas");
+        assertThat(volunteer.getStatus()).isEqualTo(SupportRequestStatus.OPEN);
+        assertThat(volunteer.getAudience()).isEqualTo(SupportRequestAudience.VOLUNTEERS);
+        assertThat(volunteer.getRecipientContact()).isNull();
+        assertThat(volunteer.getDistrict()).isEqualTo(District.EVORA);
+        assertThat(volunteer.getCoarseLocation()).isEqualTo("Évora");
+        assertThat(volunteer.getNote()).isEqualTo("Compras pequenas");
+
+        SupportRequest toContact = requestIn(SupportRequestStatus.CREATED);
+        assertThat(toContact.getAudience()).isEqualTo(SupportRequestAudience.CONTACT);
+        assertThat(toContact.getDistrict()).isNull();
+        assertThat(toContact.getNote()).isNull();
+    }
+
+    @Test
+    void everyVolunteerSupportTypeHasATaskCategory() {
+        for (VolunteerSupportType type : VolunteerSupportType.values()) {
+            assertThatCode(() -> SupportTaskCategory.valueOf(type.name())).doesNotThrowAnyException();
+        }
+    }
+
     @ParameterizedTest
     @EnumSource(SupportRequestStatus.class)
     void openAndCancellablePredicatesMatchLifecycle(SupportRequestStatus status) {
@@ -57,6 +88,7 @@ class SupportRequestLifecycleTest {
         assertThat(request.getStatus()).isEqualTo(status);
 
         boolean expectedOpen = status == SupportRequestStatus.CREATED
+                || status == SupportRequestStatus.OPEN
                 || status == SupportRequestStatus.NOTIFIED
                 || status == SupportRequestStatus.NOTIFICATION_FAILED;
         boolean expectedAnswered = status == SupportRequestStatus.ACCEPTED || status == SupportRequestStatus.DECLINED;
@@ -67,7 +99,7 @@ class SupportRequestLifecycleTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = SupportRequestStatus.class, names = {"CREATED", "NOTIFIED", "NOTIFICATION_FAILED", "ACCEPTED"})
+    @EnumSource(value = SupportRequestStatus.class, names = {"CREATED", "OPEN", "NOTIFIED", "NOTIFICATION_FAILED", "ACCEPTED"})
     void cancelMovesOpenAndAcceptedToCancelled(SupportRequestStatus status) {
         SupportRequest request = requestIn(status);
         assertThatCode(request::cancel).doesNotThrowAnyException();
@@ -97,6 +129,7 @@ class SupportRequestLifecycleTest {
         request.expire();
 
         boolean expectedExpired = status == SupportRequestStatus.CREATED
+                || status == SupportRequestStatus.OPEN
                 || status == SupportRequestStatus.NOTIFIED
                 || status == SupportRequestStatus.NOTIFICATION_FAILED;
         assertThat(request.getStatus()).isEqualTo(

@@ -311,6 +311,14 @@ export async function createSupportRequest(request) {
   return body
 }
 
+// Callers explain errors by their status (409: limit of open volunteer requests).
+export function createVolunteerSupportRequest(request) {
+  return supportRequestCall('volunteers', 'Não foi possível criar o pedido a voluntários.', {
+    method: 'POST',
+    body: JSON.stringify(request)
+  })
+}
+
 async function supportRequestCall(path, fallbackMessage, options = {}) {
   const response = await fetch(apiUrl(`/api/v1/support-requests/${path}`), {
     ...options,

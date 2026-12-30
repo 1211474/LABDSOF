@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import pt.isep.careplatform.entity.SupportRequest;
+import pt.isep.careplatform.entity.SupportRequestAudience;
 import pt.isep.careplatform.entity.SupportRequestStatus;
 
 import java.time.Instant;
@@ -29,4 +30,7 @@ public interface SupportRequestRepository extends JpaRepository<SupportRequest, 
             Collection<SupportRequestStatus> statuses, Instant neededAt);
 
     List<SupportRequest> findByCaregiver_IdOrderByCreatedAtDesc(UUID caregiverId);
+
+    long countByCaregiver_IdAndAudienceAndStatusAndNeededAtAfter(
+            UUID caregiverId, SupportRequestAudience audience, SupportRequestStatus status, Instant now);
 }

@@ -29,6 +29,7 @@ public class SupportRequestExpiryService {
 
     private static final List<SupportRequestStatus> OPEN_STATUSES = List.of(
             SupportRequestStatus.CREATED,
+            SupportRequestStatus.OPEN,
             SupportRequestStatus.NOTIFIED,
             SupportRequestStatus.NOTIFICATION_FAILED
     );
