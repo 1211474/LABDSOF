@@ -866,7 +866,7 @@ Stories added after the original ClickUp backlog snapshot. They are not included
 | ID | Epic | Title | User Story Description | Priority (MoSCoW) | Estimate (Pts) |
 | ---| ---| ---| ---| ---| --- |
 | US50 | E9 | Cancel and expire requests | As a caregiver, I want to cancel a request I no longer need, and old requests to expire on their own. | Should | 3 |
-| US44 | E7 | Assistant and provider views on mobile | As a caregiver or provider, I want to use the assistant and the provider views on my phone. Extends US33. | — | — |
+| US44 | E7 | Assistant and provider views on mobile | As a caregiver or provider, I want to use the assistant and the provider views on my phone. Extends US33. | — | 2 |
 
 ## Summary by epic
 
@@ -1269,17 +1269,6 @@ When that person makes the next request for the profile,
 Then the backend must reject it.
 ```
 
-# Release Plan
-The release plan follows the story map. **Allocation of stories to the actual sprints is still to be agreed by the team** (it depends on estimates and on the assignment's sprint requirements). The team consists of 4 members (Manuel Sá - PM/DEV, Carlos Lopes - SM/DEV, Filipe Magalhães - BA/DEV, Guilherme Rodrigues - QA/DEV).
-
-| Release | Goal | Stories |
-| ---| ---| --- |
-| Release 1: Walking skeleton | Thinnest end-to-end version: a caregiver logs in, finds a service (standard or AI search), checks it and calls, and sends a support request; a verified provider updates status. | US01–US16 + cross-cutting (US33–US40): 97 pts |
-| Release 2 | Extend the skeleton: dashboard, filters, expiry warnings, request responses and status, provider validity, correction and audit, assisted caregiver profile setup. | US17–US25, US27: 33 pts |
-| Release n (later) | Later ideas: cross-account family access delegation (US26), community reports, multi-recipient requests, closure notifications. | US26, US28–US32: 26 pts |
-
-The initial release focuses on an urban pilot deployment (e.g., Porto / Campanhã / Boavista) to validate core assumptions with informal caregivers and local service providers.
-
 ### US44: Assistant and provider views on mobile
 
 "Mobile" means viewports narrower than 768px; from 768px up the desktop layout is unchanged.
@@ -1295,6 +1284,17 @@ Given a provider on a mobile screen,
 When they update a service's status,
 Then they can do it without horizontal scrolling.
 ```
+
+# Release Plan
+The release plan follows the story map. **Allocation of stories to the actual sprints is still to be agreed by the team** (it depends on estimates and on the assignment's sprint requirements). The team consists of 4 members (Manuel Sá - PM/DEV, Carlos Lopes - SM/DEV, Filipe Magalhães - BA/DEV, Guilherme Rodrigues - QA/DEV).
+
+| Release | Goal | Stories |
+| ---| ---| --- |
+| Release 1: Walking skeleton | Thinnest end-to-end version: a caregiver logs in, finds a service (standard or AI search), checks it and calls, and sends a support request; a verified provider updates status. | US01–US16 + cross-cutting (US33–US40): 97 pts |
+| Release 2 | Extend the skeleton: dashboard, filters, expiry warnings, request responses and status, provider validity, correction and audit, assisted caregiver profile setup. | US17–US25, US27: 33 pts |
+| Release n (later) | Later ideas: cross-account family access delegation (US26), community reports, multi-recipient requests, closure notifications. | US26, US28–US32: 26 pts |
+
+The initial release focuses on an urban pilot deployment (e.g., Porto / Campanhã / Boavista) to validate core assumptions with informal caregivers and local service providers.
 
 ## Release Evaluation Criteria (Definition of Release)
 1. Search & Action: A caregiver can reach the dashboard, search for a relevant local service, and identify a direct contact action in 3 minutes or less.
