@@ -54,3 +54,12 @@ Cobertura principal:
 - US23: validade futura, validação e propriedade da organização.
 - US24: correção/remover informação apenas pelo provider da organização.
 - US25: histórico auditável, acesso restrito ao platform owner e ausência de dados sensíveis.
+
+### Atualização pós-snapshot: antecipação de US27
+
+> Nota de alteração posterior a 06/12/2026 (não altera os números observados no ClickUp na data do snapshot acima).
+
+- **US27 — Set up the care profile on behalf of a caregiver** (3 pts) foi antecipada de `Won't` / Release n para **`Should` / Release 2** e implementada no âmbito do ramo `feature/us27-assisted-care-profile-setup`, com critérios de aceitação Given/When/Then em [docs/geral.md](../geral.md#user-content-us27-set-up-the-care-profile-on-behalf-of-a-caregiver).
+- **Âmbito acordado (para validação da equipa na PR):** configuração acompanhada **na sessão autenticada do próprio cuidador** (assistente/guião passo a passo para perfil básico — nome de apresentação, telefone e zona aproximada — e contactos de emergência iniciais), com consentimento explícito do cuidador antes de gravar.
+- **Fora de âmbito:** US26 (delegação de acesso entre contas / permissões de um familiar noutra conta) mantém-se `Won't` nesta release. Não foram criados novos endpoints, papéis nem tabelas de delegação.
+- **Totais caso US27 seja formalmente integrada na Release 2 no ClickUp:** Release 2 passa a `US17-US25, US27` (**33 pts**) e Release n fica `US26, US28-US32` (**26 pts**), mantendo as mesmas 16 histórias e o total de 59 pts.

@@ -79,12 +79,13 @@ directly without server-side route rewrites:
 | Service directory | `http://localhost:5173/#/servicos` |
 | Plain-language assistant | `http://localhost:5173/#/assistente` |
 | Caregiver network and support requests | `http://localhost:5173/#/rede` |
+| Assisted care profile setup (in the caregiver's session) | `http://localhost:5173/#/configuracao-acompanhada` |
 | Requests received by a support member | `http://localhost:5173/#/pedidos` |
 | Provider service management | `http://localhost:5173/#/prestador` |
 | Organisation administration | `http://localhost:5173/#/administracao` |
 | Sign in | `http://localhost:5173/#/login` |
 
-The dashboard, network, requests, provider and administration pages require the matching signed-in role. These
+The dashboard, assisted setup, network, requests, provider and administration pages require the matching signed-in role. These
 links only control navigation; the backend remains authoritative for authentication and access.
 
 ## Standard service search (US05)
@@ -128,14 +129,49 @@ availability, so every result still asks the caregiver to confirm by phone.
 
 ### Expired information (US20)
 
-Service information is valid for a fixed period after its last update. Service responses include
+Service information is valid until the date its provider set (US23) or, when the provider has not set
+one, for a default period after its last update. Service responses include
 `validUntil` and `expired`. While `expired` is `true`, the search results, the service detail and the
-assistant warn that the information may be outdated and mark its status as "por confirmar". A
-provider update starts a new period.
+assistant warn that the information may be outdated and mark its status as "por confirmar".
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `SERVICE_INFO_VALIDITY` | `30d` | Validity period after the last update (e.g. `12h`, `30d`). |
+| `SERVICE_INFO_VALIDITY` | `30d` | Default validity period after the last update, for information without a provider-set date (e.g. `12h`, `30d`). |
+
+### Set the validity period of an update (US23)
+
+Every provider update must say until when the information is valid. The provider form has a required
+"Informação válida até" field, sent as `validUntil` (ISO 8601):
+
+```bash
+curl -X PATCH "http://localhost:8080/api/v1/services/$SERVICE_ID/provider-status" \
+  -H "Authorization: Bearer $PROVIDER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"status":"OPEN","validUntil":"2027-06-30T18:00:00Z"}'
+```
+
+A missing, malformed or past `validUntil` returns `400` with the reason in `detail`, and nothing is
+saved. A service of another organisation returns `403`. When the period ends, the information is
+shown as expired without any further action.
+
+### Correct or remove published information (US24)
+
+A verified provider corrects its services with the same `PATCH .../provider-status` request. It also
+accepts an optional `contactPhone`; a service can never be left without a telephone. To withdraw
+information, name the fields to remove:
+
+```bash
+curl -X DELETE "http://localhost:8080/api/v1/services/$SERVICE_ID/provider-information?fields=OPERATING_HOURS&fields=OFFICIAL_NOTICE" \
+  -H "Authorization: Bearer $PROVIDER_TOKEN"
+```
+
+- `fields` accepts `STATUS`, `OPERATING_HOURS`, `OFFICIAL_NOTICE` and `ACCESSIBILITY_TAGS`. A missing or
+  unknown field returns `400`; a service of another organisation returns `403`.
+- A removed status becomes unknown, so the service no longer matches the open or closed filters.
+  Removed hours are shown as "Horário não indicado — confirme por telefone".
+- Removing a field does not renew what stays published: it keeps the validity period it already had.
+- Removals and corrections are recorded in the audit history (US25). Removing something that is not
+  published changes and records nothing.
 
 ## Plain-language service navigation (US06)
 
@@ -191,6 +227,32 @@ results. Their emergency contacts are shown on the same page as call links. If a
 nothing or fails, the results area shows those contacts again; an empty zone search also offers the
 same search in all zones.
 
+## Assisted care profile setup (US27)
+
+A family member can help a caregiver set up their profile and initial emergency contacts **inside the
+caregiver's own signed-in session**, at `#/configuracao-acompanhada` (linked from the caregiver
+dashboard and from `A minha rede`). This is assisted onboarding, not cross-account delegation (US26).
+
+The guided flow has three steps, all using the existing caregiver-only endpoints:
+
+1. **Perfil básico:** display name, phone number and coarse location (neighbourhood/parish, never an exact
+   address). Saving requires ticking the caregiver consent checkbox and calls `POST /api/v1/caregivers`
+   (or `PATCH /api/v1/caregivers/{id}` when a profile already exists; `409` on create falls back to
+   reloading `/me` and updating). Once saved, the wizard never overwrites later edits with stale loads.
+2. **Contactos de emergência:** add or remove emergency contacts (`displayName` and `phoneNumber`
+   required; `relationship` and `email` optional). Each change is persisted immediately via
+   `POST`/`DELETE /api/v1/caregivers/{id}/emergency-contacts[/{contactId}]`. Saving an `email` matching a
+   `SUPPORT_MEMBER` account lets that person answer support requests later (US21). At least one saved
+   contact is required before continuing to review. Each contact shows a `Ligar` (`tel:`) link.
+3. **Rever e concluir:** summary of the data already saved and a reminder to confirm with the caregiver
+   before handing over the session on a shared device. Finishing returns to `#/inicio` with the updated
+   location and contacts ready for support requests.
+
+No backend endpoint, role or schema changes were needed: the backend keeps enforcing `CAREGIVER` role
+(`403` for other roles) and ownership of the profile and emergency contacts (`403` for another
+caregiver's id), and `401` without a token. Anonymous or non-caregiver visitors to the URL only see the
+access prompt, and API errors are shown in Portuguese without discarding entered fields.
+
 ## Create a support request (US12)
 
 Signed-in caregivers can select one of their emergency contacts, choose a predefined practical
@@ -199,6 +261,31 @@ sends only those fields to `POST /api/v1/support-requests`; the Care Platform AP
 selected contact belongs to the authenticated caregiver and creates the request with its
 notification outbox entry in the same transaction. The confirmation distinguishes a created
 request from a pending or delivered notification. Do not enter medical details or an exact address.
+
+## Give a family member access to a care profile (US26)
+
+In **A minha rede**, a caregiver can let a family member help with their profile. The family member
+signs in with their own caregiver account and opens it from **Perfis partilhados consigo**; they do
+not need a care profile themselves.
+
+| The family member can | Only the caregiver can |
+| --- | --- |
+| View and edit the profile, care recipients and emergency contacts | Grant and revoke access |
+| | See and create support requests |
+
+```bash
+curl -X POST "http://localhost:8080/api/v1/caregivers/$CAREGIVER_ID/access-grants" \
+  -H "Authorization: Bearer $CAREGIVER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"email":"family@example.com"}'
+```
+
+- `GET` and `DELETE /api/v1/caregivers/{id}/access-grants[/{grantId}]` list and revoke access.
+  Access is checked on every request, so revoking takes effect immediately.
+- `GET /api/v1/caregivers/shared-with-me` lists the profiles shared with the signed-in user, and
+  `GET /api/v1/caregivers/{id}` opens one.
+- The response is the same whether or not an account with that email exists. The caregiver's own email
+  returns `400` and a repeated one `409`.
 
 ## Verify provider organisations (US15)
 
@@ -248,6 +335,25 @@ curl -X PATCH http://localhost:8080/api/v1/admin/organisations/<organisation-id>
 Omitted or `null` fields are unchanged; an empty string clears an optional field. Public service
 results expose the verification state and the organisation's public contact details. The
 provider-to-organisation assignment and status-publishing workflow are outside US15.
+
+## Audit history of service information (US25)
+
+Every provider save on a service writes audit entries in the same database transaction, so a change
+cannot be committed without its history, or the reverse. There is one entry per changed field, with
+the actor, the action (`UPDATE`, `REMOVE` when a value was cleared, `CONFIRM` when the provider saved
+without changing anything) and the timestamp. Only a `PLATFORM_ADMIN` can read it, in the
+**Histórico de alterações** panel or through the API, newest first:
+
+```bash
+curl http://localhost:8080/api/v1/admin/services/<service-id>/audit \
+  -H "Authorization: Bearer <platform-admin-token>"
+```
+
+- Entries are append-only: the API has no write endpoint and PostgreSQL triggers reject `UPDATE`,
+  `DELETE` and `TRUNCATE` on `service_audit_entries`.
+- The actor is shown by account reference, role and organisation, never by email. The text of an
+  official notice is not copied; the entry only says that it was updated or removed.
+- The external data sync (US40) is not a provider action and is not audited.
 
 ## Answer grounding in verified data (US07)
 
@@ -384,7 +490,7 @@ dashboard. In the acceptance criteria, **OPEN** means a request nobody has accep
   Answering a cancelled, expired or past-due unanswered request via `PATCH /{id}/status` returns `409`,
   and late outbox delivery results never overwrite `CANCELLED` or `EXPIRED`.
 
-Flyway migration `V18__support_request_cancel_expire.sql` adds `notification_outbox.kind`
+Flyway migration `V24__support_request_cancel_expire.sql` adds `notification_outbox.kind`
 (`VARCHAR(30) NOT NULL DEFAULT 'REQUEST_CREATED'`) plus supporting indexes; status columns are already
 `VARCHAR`, so `CANCELLED`/`EXPIRED` need no column type change.
 
@@ -392,6 +498,17 @@ Flyway migration `V18__support_request_cancel_expire.sql` adds `notification_out
 | --- | --- | --- |
 | `SUPPORT_REQUEST_EXPIRY_WORKER_ENABLED` | `true` | Enables the scheduled request-expiry job. |
 | `SUPPORT_REQUEST_EXPIRY_POLL_MS` | `60000` | Delay between expiry checks (milliseconds). |
+
+## Volunteer profile registration (US45)
+
+Users with the `VOLUNTEER` role can manage their own volunteer profile:
+
+- `POST /api/v1/volunteers` creates the signed-in volunteer's profile (`201 Created`, `409 Conflict` if one already exists).
+- `GET /api/v1/volunteers/me` returns the signed-in volunteer's profile (`404 Not Found` if not yet created).
+- `GET /api/v1/volunteers/{id}` and `PATCH /api/v1/volunteers/{id}` return or update the profile only for its owner (`403 Forbidden` for any other volunteer or role, `401 Unauthorized` when unauthenticated).
+- `district` must come from the closed list of Portugal's 18 districts + 2 autonomous regions (`District` enum), `supportTypes` from coarse non-medical tags (`VolunteerSupportType` enum: `COMPANIONSHIP`, `TRANSPORT`, `SHOPPING`, `PHARMACY_PICKUP`, `MEAL_PREPARATION`, `OTHER_NON_MEDICAL`), and `notificationsEnabled` toggles eligibility for new requests.
+- `vettingStatus` defaults to `PENDING` (see draft **ADR-014** in `docs/geral.md`) and cannot be supplied by the client. Volunteers are eligible for requests only when `vettingStatus == APPROVED` and `notificationsEnabled == true`.
+- Migration `V23__volunteer_profile.sql` follows `V22__removable_emergency_contacts.sql` and seeds demo account `ines@example.com` (`VOLUNTEER`, same demo password as the other demo accounts). Flyway migration `V24__support_request_cancel_expire.sql` adds the US50 outbox kind and expiry indexes.
 
 ## Support-request notifications (US14)
 
@@ -414,6 +531,10 @@ a retry or a redelivered outbox row never creates a duplicate notification. Once
 exhausted, the request is marked `NOTIFICATION_FAILED` and the API explicitly surfaces the
 `PERMANENTLY_FAILED` notification status and last error. Messages contain only coarse, non-sensitive
 task details; destination and message content are never logged.
+
+When a caregiver removes an emergency contact, the requests sent to it stay in the history without
+the contact (`recipientContactId` is `null`), and its phone number is erased from the outbox. A
+notification that was not sent yet is cancelled and shown as `PERMANENTLY_FAILED`.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |

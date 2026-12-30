@@ -13,6 +13,9 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 
+import org.hibernate.annotations.OnDelete;
+import org.hibernate.annotations.OnDeleteAction;
+
 import java.time.Instant;
 import java.util.UUID;
 
@@ -28,8 +31,10 @@ public class SupportRequest {
     @JoinColumn(name = "caregiver_id", nullable = false)
     private Caregiver caregiver;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "recipient_contact_id", nullable = false)
+    /** Null once the caregiver removes the contact; the request itself is kept. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "recipient_contact_id")
+    @OnDelete(action = OnDeleteAction.SET_NULL)
     private EmergencyContact recipientContact;
 
     @Enumerated(EnumType.STRING)

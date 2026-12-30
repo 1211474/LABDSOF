@@ -11,7 +11,8 @@ import java.time.Instant;
 
 /**
  * Builds service responses and decides whether the information has expired (US20): it is valid
- * for a configured period after its last update.
+ * until the date the provider set for the update (US23) or, when there is none, for a configured
+ * period after its last update.
  */
 @Component
 public class ServiceResponseMapper {
@@ -31,7 +32,14 @@ public class ServiceResponseMapper {
     }
 
     public ServiceResponse toResponse(SupportService service) {
-        Instant validUntil = service.getLastUpdated().plus(validity);
+        Instant validUntil = validUntil(service);
         return ServiceResponse.from(service, validUntil, clock.instant().isAfter(validUntil));
+    }
+
+    /** The end of the period that applies now, whether the provider set it or it is the default. */
+    public Instant validUntil(SupportService service) {
+        return service.getValidUntil() != null
+                ? service.getValidUntil()
+                : service.getLastUpdated().plus(validity);
     }
 }

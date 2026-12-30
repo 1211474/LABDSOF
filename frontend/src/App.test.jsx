@@ -414,6 +414,101 @@ describe('App', () => {
     expect(screen.queryByTestId('organisation-public-details')).not.toBeInTheDocument()
   })
 
+  describe('service audit history', () => {
+    const otherService = { ...services[0], id: 'service-2', name: 'Centro de Dia' }
+    const entry = {
+      id: 'entry-1',
+      actorId: '00000000-0000-0000-0000-000012345678',
+      actorRole: 'PROVIDER',
+      actorOrganisation: 'Farmácia da Boavista',
+      action: 'UPDATE',
+      field: 'STATUS',
+      oldValue: 'OPEN',
+      newValue: 'CLOSED',
+      createdAt: '2026-12-20T10:30:00Z'
+    }
+    const ok = (body) => ({ ok: true, json: async () => body })
+
+    async function openAuditAs(audit) {
+      global.fetch = vi.fn((url) => {
+        if (url === '/api/v1/auth/login') {
+          return Promise.resolve(ok({ token: 'admin-token', role: 'PLATFORM_ADMIN', permissions: [] }))
+        }
+        if (url.endsWith('/audit')) return Promise.resolve(audit(url))
+        if (url.startsWith('/api/v1/admin/')) return Promise.resolve(ok([]))
+        return Promise.resolve(ok([services[0], otherService]))
+      })
+      render(<App />)
+      await openLoginPage()
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'admin@example.com' } })
+      fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+      const section = within(await screen.findByRole('region', { name: 'Histórico de alterações' }))
+      await section.findByRole('option', { name: /Centro de Dia/ })
+      return section
+    }
+
+    function select(section, id) {
+      fireEvent.change(section.getByLabelText('Serviço a consultar'), { target: { value: id } })
+    }
+
+    it('shows actor, action and timestamp of each change', async () => {
+      const section = await openAuditAs(() => ok([
+        entry,
+        { ...entry, id: 'entry-2', action: 'REMOVE', field: 'OFFICIAL_NOTICE', oldValue: null, newValue: null },
+        { ...entry, id: 'entry-3', field: 'ACCESSIBILITY_TAGS', oldValue: null, newValue: 'wheelchair_accessible' },
+        { ...entry, id: 'entry-4', action: 'CONFIRM', field: null, oldValue: null, newValue: null }
+      ]))
+      select(section, services[0].id)
+
+      const items = await section.findAllByRole('listitem')
+      expect(items).toHaveLength(4)
+      expect(items[0]).toHaveTextContent('Atualizou: Estado')
+      expect(items[0]).toHaveTextContent(/Antes: Aberto → Depois: Fechado/)
+      expect(items[0]).toHaveTextContent('Prestador · Farmácia da Boavista · ref. 12345678')
+      expect(items[0].querySelector('time')).toHaveAttribute('datetime', entry.createdAt)
+      expect(items[0].querySelector('time')).toHaveTextContent('20/12/26')
+      expect(items[1]).toHaveTextContent('Removeu: Aviso oficial')
+      expect(items[1]).not.toHaveTextContent('Antes:')
+      expect(items[2]).toHaveTextContent('Antes: Sem informação')
+      expect(items[2]).not.toHaveTextContent('wheelchair_accessible')
+      expect(items[3]).toHaveTextContent('Confirmou a informação sem alterações')
+    })
+
+    it('says when a service has no recorded changes', async () => {
+      const section = await openAuditAs(() => ok([]))
+      select(section, services[0].id)
+
+      expect(await section.findByText('Ainda não há alterações registadas para este serviço.')).toBeInTheDocument()
+    })
+
+    it('reports a failure and recovers when refreshed', async () => {
+      let fails = true
+      const section = await openAuditAs(() => (fails ? { ok: false, status: 500, json: async () => ({}) } : ok([entry])))
+      select(section, services[0].id)
+      expect(await section.findByRole('alert')).toHaveTextContent('Não foi possível carregar o histórico')
+
+      fails = false
+      fireEvent.click(section.getByRole('button', { name: 'Atualizar histórico' }))
+      expect(await section.findByText('Atualizou: Estado')).toBeInTheDocument()
+      expect(section.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    it('ignores a slow response for a previously selected service', async () => {
+      let finishFirst
+      const section = await openAuditAs((url) => (url.includes(services[0].id)
+        ? new Promise((resolve) => { finishFirst = () => resolve(ok([entry])) })
+        : ok([{ ...entry, id: 'entry-2', field: 'OPERATING_HOURS', oldValue: '9h', newValue: '10h' }])))
+      select(section, services[0].id)
+      select(section, otherService.id)
+      expect(await section.findByText('Atualizou: Horário')).toBeInTheDocument()
+
+      await act(async () => finishFirst())
+      expect(section.queryByText('Atualizou: Estado')).not.toBeInTheDocument()
+      expect(section.getByText('Atualizou: Horário')).toBeInTheDocument()
+    })
+  })
+
   it('does not show verification controls to non-admin users', async () => {
     global.fetch = vi.fn((url) => {
       if (url === '/api/v1/auth/login') {
@@ -438,6 +533,8 @@ describe('App', () => {
 
     expect(await screen.findByText('Cuidador informal')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Verificação de organizações' }))
+      .not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Histórico de alterações' }))
       .not.toBeInTheDocument()
   })
 
@@ -868,6 +965,23 @@ describe('App', () => {
     expect(screen.queryByRole('button', { name: 'Aceitar' })).not.toBeInTheDocument()
   })
 
+  it('removes a contact after a warning and refreshes the request statuses', async () => {
+    await openDashboard({ profile: dashboardProfile })
+    await screen.findByRole('link', { name: 'Ligar para João' })
+    const requestLoads = () => global.fetch.mock.calls
+      .filter(([url, options]) => url === '/api/v1/support-requests' && !options?.method).length
+    const before = requestLoads()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+
+    fireEvent.click(within(screen.getByText('João', { selector: 'p' }).closest('li'))
+      .getByRole('button', { name: 'Remover', hidden: true }))
+
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Ligar para João' })).not.toBeInTheDocument())
+    expect(confirm.mock.calls[0][0]).toContain('ainda não lhe foram enviados são cancelados')
+    await waitFor(() => expect(requestLoads()).toBe(before + 1))
+    confirm.mockRestore()
+  })
+
   it('offers all zones and emergency contacts when a shortcut finds nothing', async () => {
     await openDashboard({
       profile: dashboardProfile,
@@ -1078,10 +1192,422 @@ describe('App', () => {
 
     expect(await screen.findByRole('checkbox', { name: 'Acesso para cadeira de rodas' })).toBeChecked()
     fireEvent.click(screen.getByRole('checkbox', { name: 'Apoio auditivo' }))
+    fireEvent.change(screen.getByLabelText('Informação válida até'), { target: { value: '2999-01-01T10:00' } })
     fireEvent.click(screen.getByRole('button', { name: 'Guardar estado oficial' }))
 
     expect(await screen.findByText(/estado oficial guardado/)).toBeInTheDocument()
     expect(submitted.accessibilityTags).toEqual(['wheelchair_accessible', 'hearing_assistance'])
+  })
+
+  describe('family access to a care profile', () => {
+    const grant = { id: 'grant-1', email: 'rita@example.com', createdAt: '2026-12-20T10:30:00Z' }
+    const shared = {
+      id: 'caregiver-2',
+      displayName: 'Armando',
+      phoneNumber: '+351930000001',
+      coarseLocation: 'Campanhã',
+      recipients: [{ id: 'recipient-2', displayName: 'Dona Rosa', coarseAccessibilityTags: ['hearing_assistance'] }],
+      emergencyContacts: [{ id: 'contact-2', displayName: 'Luís', phoneNumber: '+351930000002', relationship: null }]
+    }
+    const ok = (body) => ({ ok: true, status: 200, json: async () => body })
+    const fail = (status) => ({ ok: false, status, json: async () => ({}) })
+
+    // handlers: { 'METHOD path': (body) => response }, checked before the defaults.
+    async function openNetwork(handlers = {}, profile = dashboardProfile) {
+      const calls = []
+      global.fetch = vi.fn((url, options = {}) => {
+        const method = options.method ?? 'GET'
+        const key = `${method} ${url.replace('/api/v1/caregivers', '')}`
+        const body = options.body ? JSON.parse(options.body) : undefined
+        calls.push({ key, body })
+        if (handlers[key]) return Promise.resolve(handlers[key](body))
+        if (url === '/api/v1/auth/login') return Promise.resolve(ok({ token: 't', role: 'CAREGIVER', permissions: [] }))
+        if (key === 'GET /me') return Promise.resolve(profile ? ok(profile) : fail(404))
+        if (url.endsWith('/access-grants') || key === 'GET /shared-with-me' || url === '/api/v1/support-requests') {
+          return Promise.resolve(ok([]))
+        }
+        return Promise.resolve(ok(services))
+      })
+      render(<App />)
+      await openLoginPage()
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@example.com' } })
+      fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+      await screen.findByRole('heading', { name: 'Do que precisa agora?' })
+      await openNetworkPage()
+      return calls
+    }
+
+    async function openShared(handlers = {}, profile) {
+      const calls = await openNetwork({
+        'GET /shared-with-me': () => ok([{ id: shared.id, displayName: shared.displayName }]),
+        'GET /caregiver-2': () => ok(shared),
+        ...handlers
+      }, profile)
+      fireEvent.click(await screen.findByRole('button', { name: 'Abrir o perfil de Armando' }))
+      const panel = await screen.findByRole('region', { name: 'Está a ver o perfil de Armando' })
+      return { calls, panel, view: within(panel) }
+    }
+
+    function fillGrant(view, email) {
+      fireEvent.change(view.getByLabelText('Email do familiar'), { target: { value: email } })
+      fireEvent.click(view.getByRole('checkbox', { name: /Autorizo esta pessoa/ }))
+      fireEvent.click(view.getByRole('button', { name: 'Dar acesso' }))
+    }
+
+    it('lets the caregiver grant and revoke access', async () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      const calls = await openNetwork({
+        'POST /caregiver-1/access-grants': () => ok(grant),
+        'DELETE /caregiver-1/access-grants/grant-1': () => ({ ok: true, status: 204, json: async () => { throw new Error() } })
+      })
+      const view = within(await screen.findByRole('region', { name: 'Acesso de familiares' }))
+      expect(await view.findByText('Só você tem acesso ao seu perfil.')).toBeInTheDocument()
+      expect(view.getByRole('checkbox', { name: /Autorizo esta pessoa/ })).toBeRequired()
+
+      fillGrant(view, ' Rita@Example.com ')
+      expect(await view.findByRole('status')).toHaveTextContent('rita@example.com já pode ver e alterar o seu perfil')
+      expect(calls.find((call) => call.key.startsWith('POST /caregiver-1')).body).toEqual({ email: 'rita@example.com' })
+      expect(view.getByLabelText('Email do familiar')).toHaveValue('')
+      expect(view.getByRole('checkbox', { name: /Autorizo esta pessoa/ })).not.toBeChecked()
+
+      fireEvent.click(view.getByRole('button', { name: 'Retirar acesso de rita@example.com' }))
+      expect(await view.findByText('Só você tem acesso ao seu perfil.')).toBeInTheDocument()
+      expect(view.getByRole('status')).toHaveTextContent('rita@example.com já não tem acesso')
+    })
+
+    it('explains why access was not given', async () => {
+      let status = 409
+      const calls = await openNetwork({ 'POST /caregiver-1/access-grants': () => fail(status) })
+      const view = within(await screen.findByRole('region', { name: 'Acesso de familiares' }))
+
+      fillGrant(view, 'ANA@example.com')
+      expect(await view.findByRole('alert')).toHaveTextContent('Este é o seu email.')
+      expect(calls.some((call) => call.key.startsWith('POST /caregiver-1'))).toBe(false)
+
+      fireEvent.change(view.getByLabelText('Email do familiar'), { target: { value: 'rita@example.com' } })
+      for (const [code, message] of [[409, 'já tem acesso'], [400, 'Confirme o email.'], [500, 'Tente novamente.']]) {
+        status = code
+        fireEvent.click(view.getByRole('button', { name: 'Dar acesso' }))
+        await waitFor(() => expect(view.getByRole('alert')).toHaveTextContent(message))
+      }
+      expect(view.getByLabelText('Email do familiar')).toHaveValue('rita@example.com')
+    })
+
+    it('does not offer access management before there is a profile to share', async () => {
+      await openNetwork({}, null)
+      expect(screen.queryByRole('region', { name: 'Acesso de familiares' })).not.toBeInTheDocument()
+    })
+
+    it('opens a shared profile without a profile of their own, and without access or support request tools', async () => {
+      const { view, calls } = await openShared({}, null)
+
+      expect(view.getByText('Dona Rosa')).toBeInTheDocument()
+      expect(view.getByText('Apoio auditivo', { selector: 'p' })).toBeInTheDocument()
+      expect(view.getByRole('link', { name: 'Ligar para Luís' })).toHaveAttribute('href', 'tel:+351930000002')
+      expect(view.queryByText(/Dar acesso|Pedir apoio/)).not.toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'Perfil do cuidador' })).not.toBeInTheDocument()
+      expect(calls.some((call) => call.key.includes('caregiver-2/access-grants'))).toBe(false)
+    })
+
+    it('edits the shared profile and keeps the user own profile and unsaved text apart', async () => {
+      const { view, calls } = await openShared({
+        'PATCH /caregiver-2': (body) => ok({ ...shared, ...body }),
+        'PATCH /caregiver-2/recipients/recipient-2': (body) => ok({ id: 'recipient-2', ...body }),
+        'POST /caregiver-2/emergency-contacts': (body) => ok({ id: 'contact-3', ...body })
+      })
+
+      fireEvent.change(view.getByLabelText(/Zona aproximada/), { target: { value: 'Paranhos' } })
+      fireEvent.click(view.getByRole('button', { name: 'Guardar perfil' }))
+      expect(await view.findByText('Perfil guardado.')).toBeInTheDocument()
+
+      fireEvent.change(view.getByLabelText('Nome do contacto'), { target: { value: 'Marta' } })
+      fireEvent.click(view.getByRole('button', { name: 'Editar Dona Rosa' }))
+      expect(view.getByRole('checkbox', { name: 'Apoio auditivo' })).toBeChecked()
+      fireEvent.click(view.getByRole('checkbox', { name: 'Apoio visual' }))
+      fireEvent.click(view.getByRole('button', { name: 'Guardar pessoa' }))
+      expect(await view.findByText('Pessoa acompanhada atualizada.')).toBeInTheDocument()
+      expect(calls.find((call) => call.key === 'PATCH /caregiver-2/recipients/recipient-2').body)
+        .toEqual({ displayName: 'Dona Rosa', coarseAccessibilityTags: ['hearing_assistance', 'visual_assistance'] })
+
+      // Saving one form does not lose what was being written in another.
+      expect(view.getByLabelText('Nome do contacto')).toHaveValue('Marta')
+      fireEvent.change(view.getByLabelText('Telefone do contacto'), { target: { value: '+351930000003' } })
+      fireEvent.click(view.getByRole('button', { name: 'Adicionar contacto' }))
+      expect(await view.findByRole('link', { name: 'Ligar para Marta' })).toBeInTheDocument()
+
+      fireEvent.click(view.getByRole('button', { name: 'Voltar à minha rede' }))
+      const own = within(await screen.findByRole('region', { name: 'Perfil do cuidador' }))
+      expect(own.getAllByLabelText(/Zona aproximada/)[0]).toHaveValue('Boavista')
+      expect(own.queryByText('Marta')).not.toBeInTheDocument()
+      expect(calls.some((call) => /^(PATCH|POST|DELETE) \/caregiver-1/.test(call.key))).toBe(false)
+    })
+
+    it('keeps the account email of a contact edited in a shared profile', async () => {
+      const contact = { ...shared.emergencyContacts[0], email: 'luis@example.com' }
+      const { view, calls } = await openShared({
+        'GET /caregiver-2': () => ok({ ...shared, emergencyContacts: [contact] }),
+        'PATCH /caregiver-2/emergency-contacts/contact-2': (body) => ok({ id: 'contact-2', ...body })
+      })
+
+      fireEvent.click(view.getByRole('button', { name: 'Editar Luís' }))
+      expect(view.getByLabelText('Email (opcional)')).toHaveValue('luis@example.com')
+      fireEvent.click(view.getByRole('button', { name: 'Guardar contacto' }))
+      expect(await view.findByText('Contacto de emergência atualizado.')).toBeInTheDocument()
+      expect(calls.find((call) => call.key === 'PATCH /caregiver-2/emergency-contacts/contact-2').body)
+        .toEqual({ displayName: 'Luís', phoneNumber: '+351930000002', relationship: '', email: 'luis@example.com' })
+    })
+
+    it('keeps unsaved text in the own profile while a shared one is open', async () => {
+      await openNetwork({
+        'GET /shared-with-me': () => ok([{ id: shared.id, displayName: shared.displayName }]),
+        'GET /caregiver-2': () => ok(shared)
+      })
+      const own = within(await screen.findByRole('region', { name: 'Perfil do cuidador' }))
+      fireEvent.change(own.getByLabelText('Nome de apresentação'), { target: { value: 'Ana por guardar' } })
+      fireEvent.click(await screen.findByRole('button', { name: 'Abrir o perfil de Armando' }))
+      await screen.findByRole('region', { name: 'Está a ver o perfil de Armando' })
+      fireEvent.click(screen.getByRole('button', { name: 'Voltar à minha rede' }))
+      expect(own.getByLabelText('Nome de apresentação')).toHaveValue('Ana por guardar')
+    })
+
+    it('closes the profile and says so when access was revoked meanwhile', async () => {
+      const { view } = await openShared({
+        'PATCH /caregiver-2': () => fail(403),
+        'GET /shared-with-me': vi.fn()
+          .mockReturnValueOnce(ok([{ id: shared.id, displayName: shared.displayName }]))
+          .mockReturnValue(ok([]))
+      })
+      fireEvent.click(view.getByRole('button', { name: 'Guardar perfil' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Já não tem acesso a este perfil.')
+      expect(screen.queryByRole('region', { name: /Está a ver o perfil/ })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Abrir o perfil de Armando' })).not.toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Perfil do cuidador' })).toBeInTheDocument()
+    })
+
+    it('ignores a profile that arrives after it was closed', async () => {
+      let finish
+      await openNetwork({
+        'GET /shared-with-me': () => ok([{ id: shared.id, displayName: shared.displayName }]),
+        'GET /caregiver-2': () => new Promise((resolve) => { finish = () => resolve(ok(shared)) })
+      })
+      fireEvent.click(await screen.findByRole('button', { name: 'Abrir o perfil de Armando' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Voltar à minha rede' }))
+      await act(async () => finish())
+
+      expect(screen.queryByRole('region', { name: /Está a ver o perfil/ })).not.toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Perfil do cuidador' })).toBeInTheDocument()
+    })
+
+    it('does not leave a shared profile open for the next user', async () => {
+      await openShared()
+      fireEvent.click(screen.getByRole('button', { name: 'Terminar sessão' }))
+      expect(screen.queryByText('Dona Rosa')).not.toBeInTheDocument()
+
+      fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } })
+      fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+      await screen.findByRole('heading', { name: 'Do que precisa agora?' })
+      await openNetworkPage()
+      expect(screen.queryByText('Dona Rosa')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('validity period of a provider update', () => {
+    async function openProviderForm(service, saveResponse) {
+      const saves = []
+      global.fetch = vi.fn((url, options = {}) => {
+        if (url === '/api/v1/auth/login') {
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({ token: 'provider-token', role: 'PROVIDER', permissions: [] })
+          })
+        }
+        if (url.endsWith('/provider-status')) {
+          saves.push(JSON.parse(options.body))
+          return Promise.resolve(saveResponse(saves.at(-1)))
+        }
+        return Promise.resolve({ ok: true, json: async () => [service] })
+      })
+      render(<App />)
+      await openLoginPage()
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'sofia@example.com' } })
+      fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+      return { saves, input: await screen.findByLabelText('Informação válida até') }
+    }
+
+    it('starts with the current period and sends the chosen one in UTC', async () => {
+      const { saves, input } = await openProviderForm(
+        { ...services[0], validUntil: new Date('2998-05-04T09:30').toISOString(), expired: false },
+        (update) => ({ ok: true, json: async () => ({ ...services[0], ...update }) })
+      )
+      expect(input).toBeRequired()
+      expect(input).toHaveValue('2998-05-04T09:30')
+
+      fireEvent.change(input, { target: { value: '2999-01-01T10:00' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar estado oficial' }))
+
+      expect(await screen.findByText(/estado oficial guardado/)).toBeInTheDocument()
+      expect(saves).toHaveLength(1)
+      expect(saves[0].validUntil).toBe(new Date('2999-01-01T10:00').toISOString())
+    })
+
+    it('leaves an expired period empty and does not send a missing or past one', async () => {
+      const { saves, input } = await openProviderForm(
+        { ...services[0], validUntil: '2020-01-01T00:00:00Z', expired: true },
+        () => ({ ok: true, json: async () => services[0] })
+      )
+      expect(input).toHaveValue('')
+
+      // Submitting the form directly skips the browser's own validation.
+      for (const value of ['', '2020-01-01T10:00']) {
+        fireEvent.change(input, { target: { value } })
+        fireEvent.submit(input.form)
+        expect(await screen.findByRole('alert'))
+          .toHaveTextContent('Indique uma data e hora futuras até quando esta informação é válida.')
+      }
+      expect(saves).toHaveLength(0)
+    })
+
+    it('shows why the server rejected the update and keeps what the provider wrote', async () => {
+      const { input } = await openProviderForm(services[0], () => ({
+        ok: false,
+        json: async () => ({ detail: 'A data de validade tem de ser no futuro.' })
+      }))
+      fireEvent.change(screen.getByLabelText('Aviso oficial'), { target: { value: 'Obras até sexta' } })
+      fireEvent.change(input, { target: { value: '2999-01-01T10:00' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar estado oficial' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('A data de validade tem de ser no futuro.')
+      expect(screen.getByLabelText('Aviso oficial')).toHaveValue('Obras até sexta')
+      expect(input).toHaveValue('2999-01-01T10:00')
+      expect(screen.getByRole('button', { name: 'Guardar estado oficial' })).toBeEnabled()
+    })
+  })
+
+  describe('correcting and removing published information', () => {
+    const published = {
+      ...services[0],
+      officialNotice: 'Obras no balcão',
+      accessibilityTags: ['hearing_assistance'],
+      validUntil: new Date('2998-05-04T09:30').toISOString()
+    }
+
+    async function openForm(service, respond) {
+      const calls = []
+      global.fetch = vi.fn((url, options = {}) => {
+        if (url === '/api/v1/auth/login') {
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({ token: 'provider-token', role: 'PROVIDER', permissions: [] })
+          })
+        }
+        if (options.method === 'PATCH' || options.method === 'DELETE') {
+          calls.push({ url, method: options.method, body: options.body && JSON.parse(options.body) })
+          return Promise.resolve(respond(calls.at(-1)))
+        }
+        return Promise.resolve({ ok: true, json: async () => [service] })
+      })
+      render(<App />)
+      await openLoginPage()
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'sofia@example.com' } })
+      fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+      const form = (await screen.findByLabelText('Informação válida até')).form
+      return { calls, form }
+    }
+
+    it('removes one field after confirmation and keeps edits that are not saved yet', async () => {
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+      const { calls, form } = await openForm(published, () => (
+        { ok: true, json: async () => ({ ...published, operatingHours: null }) }
+      ))
+      fireEvent.change(screen.getByLabelText('Aviso oficial'), { target: { value: 'Rascunho' } })
+      fireEvent.change(screen.getByLabelText('Horário'), { target: { value: '10h' } })
+
+      fireEvent.click(screen.getByRole('button', { name: 'Remover horário' }))
+      expect(calls).toHaveLength(0)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Remover horário' }))
+      expect(await within(form).findByRole('status')).toHaveTextContent('informação removida (horário)')
+      expect(calls).toEqual([{
+        url: `/api/v1/services/${published.id}/provider-information?fields=OPERATING_HOURS`,
+        method: 'DELETE',
+        body: undefined
+      }])
+      expect(screen.getByLabelText('Horário')).toHaveValue('')
+      expect(screen.getByLabelText('Aviso oficial')).toHaveValue('Rascunho')
+      expect(screen.queryByRole('button', { name: 'Remover horário' })).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('link', { name: 'Encontrar serviços' }))
+      expect(await screen.findByText('Horário não indicado — confirme por telefone')).toBeInTheDocument()
+      expect(await screen.findByRole('link', { name: 'Ligar para Farmácia da Boavista' })).toHaveAttribute('href', `tel:${published.contactPhone}`)
+      confirm.mockRestore()
+    })
+
+    it('clears the status and accessibility inputs when they are removed', async () => {
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+      let current = published
+      await openForm(published, ({ url }) => {
+        current = url.endsWith('STATUS')
+          ? { ...current, currentStatus: 'UNKNOWN' }
+          : { ...current, accessibilityTags: [] }
+        const body = current
+        return { ok: true, json: async () => body }
+      })
+
+      fireEvent.click(screen.getByRole('button', { name: 'Remover estado' }))
+      await screen.findByText(/informação removida \(estado\)/)
+      expect(screen.getByLabelText('Estado de funcionamento')).toHaveValue('UNKNOWN')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Remover acessibilidade' }))
+      await screen.findByText(/informação removida \(acessibilidade\)/)
+      screen.getAllByRole('checkbox', { name: 'Apoio auditivo' }).forEach((box) => expect(box).not.toBeChecked())
+      confirm.mockRestore()
+    })
+
+    it('only offers to remove what is published', async () => {
+      await openForm(
+        { ...published, currentStatus: 'UNKNOWN', operatingHours: null, officialNotice: null, accessibilityTags: [] },
+        () => ({ ok: true, json: async () => published })
+      )
+      expect(screen.queryByRole('button', { name: /^Remover/ })).not.toBeInTheDocument()
+    })
+
+    it('says why a removal failed and changes nothing', async () => {
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+      const { form } = await openForm(published, () => ({ ok: false, json: async () => ({}) }))
+
+      fireEvent.click(screen.getByRole('button', { name: 'Remover aviso oficial' }))
+      expect(await within(form).findByRole('alert')).toHaveTextContent('Não foi possível remover a informação.')
+      expect(screen.getByLabelText('Aviso oficial')).toHaveValue('Obras no balcão')
+      expect(screen.getByRole('button', { name: 'Remover aviso oficial' })).toBeEnabled()
+      confirm.mockRestore()
+    })
+
+    it('sends a corrected telephone, but only when it is valid and has changed', async () => {
+      const { calls, form } = await openForm(published, ({ body }) => (
+        { ok: true, json: async () => ({ ...published, ...body }) }
+      ))
+      const phone = screen.getByLabelText('Telefone do serviço')
+
+      fireEvent.change(phone, { target: { value: 'ligue-me' } })
+      fireEvent.submit(form)
+      expect(await within(form).findByRole('alert')).toHaveTextContent('Indique um telefone válido')
+      expect(calls).toHaveLength(0)
+
+      fireEvent.change(phone, { target: { value: ' +351 220 000 009 ' } })
+      fireEvent.submit(form)
+      await within(form).findByRole('status')
+      expect(calls[0].body.contactPhone).toBe('+351 220 000 009')
+
+      fireEvent.change(phone, { target: { value: '+351 220 000 009' } })
+      fireEvent.submit(form)
+      await waitFor(() => expect(calls).toHaveLength(2))
+      expect(calls[1].body).not.toHaveProperty('contactPhone')
+    })
   })
 
   it('lets a support member accept or decline the requests assigned to them', async () => {
@@ -1364,5 +1890,364 @@ describe('App', () => {
     expect(screen.getByRole('link', { name: /usar a pesquisa normal/i }))
       .toHaveAttribute('href', '#/servicos')
     expect(screen.getByRole('button', { name: /procurar ajuda/i })).toBeEnabled()
+  })
+
+  function mockAssistedSetupBackend({ initialProfile = null, profileResponses = {} } = {}) {
+    let currentProfile = initialProfile ? { ...initialProfile } : null
+    const calls = []
+
+    global.fetch = vi.fn(async (url, options = {}) => {
+      const method = options.method ?? 'GET'
+      calls.push({ url, method, body: options.body ? JSON.parse(options.body) : null, headers: options.headers })
+
+      if (url === '/api/v1/auth/login') {
+        return { ok: true, json: async () => ({ token: 'caregiver-token', role: 'CAREGIVER', permissions: [] }) }
+      }
+      if (url === '/api/v1/caregivers/me' && method === 'GET') {
+        if (profileResponses.getMe) return profileResponses.getMe(currentProfile)
+        return currentProfile
+          ? { ok: true, json: async () => currentProfile }
+          : { ok: false, status: 404, json: async () => ({}) }
+      }
+      if (url === '/api/v1/caregivers' && method === 'POST') {
+        if (profileResponses.postProfile) return profileResponses.postProfile(currentProfile)
+        currentProfile = {
+          id: 'caregiver-new',
+          userId: 'user-new',
+          ...JSON.parse(options.body),
+          recipients: [],
+          emergencyContacts: []
+        }
+        return { ok: true, status: 201, json: async () => currentProfile }
+      }
+      if (url === '/api/v1/caregivers/caregiver-new' && method === 'PATCH') {
+        currentProfile = { ...currentProfile, ...JSON.parse(options.body) }
+        return { ok: true, json: async () => currentProfile }
+      }
+      if (url === '/api/v1/caregivers/caregiver-1' && method === 'PATCH') {
+        currentProfile = { ...currentProfile, ...JSON.parse(options.body) }
+        return { ok: true, json: async () => currentProfile }
+      }
+      if (url.endsWith('/emergency-contacts') && method === 'POST') {
+        const payload = JSON.parse(options.body)
+        const contact = {
+          id: `contact-${currentProfile.emergencyContacts.length + 10}`,
+          displayName: payload.displayName,
+          phoneNumber: payload.phoneNumber,
+          relationship: payload.relationship || null,
+          email: payload.email || null
+        }
+        currentProfile = {
+          ...currentProfile,
+          emergencyContacts: [...currentProfile.emergencyContacts, contact]
+        }
+        return { ok: true, status: 201, json: async () => contact }
+      }
+      if (url.includes('/emergency-contacts/') && method === 'DELETE') {
+        const contactId = url.split('/').pop()
+        currentProfile = {
+          ...currentProfile,
+          emergencyContacts: currentProfile.emergencyContacts.filter((item) => item.id !== contactId)
+        }
+        return { ok: true, status: 204, json: async () => ({}) }
+      }
+      if (url === '/api/v1/support-requests') {
+        return { ok: true, json: async () => [] }
+      }
+      return { ok: true, json: async () => services }
+    })
+
+    return calls
+  }
+
+  async function loginAsCaregiver() {
+    await openLoginPage()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@example.com' } })
+    fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+    await screen.findByRole('heading', { name: 'Do que precisa agora?' })
+  }
+
+  function basicProfileSection() {
+    return within(screen.getByRole('region', { name: 'Dados básicos do cuidador' }))
+  }
+
+  it('lets a family member set up a caregiver profile and emergency contacts in the caregiver session', async () => {
+    const calls = mockAssistedSetupBackend()
+    render(<App />)
+    await loginAsCaregiver()
+
+    fireEvent.click(screen.getByRole('link', { name: 'Abrir configuração acompanhada' }))
+    await screen.findByRole('heading', { name: 'Configuração acompanhada', level: 2 })
+    expect(window.location.hash).toBe('#/configuracao-acompanhada')
+    expect(document.title).toBe('Configuração acompanhada | CareBnB')
+    expect(within(screen.getByRole('region', { name: 'Esta configuração decorre na sessão do cuidador' }))
+      .getByText('ana@example.com')).toBeInTheDocument()
+
+    fireEvent.submit(basicProfileSection().getByRole('form'))
+    expect(screen.getByRole('alert')).toHaveTextContent('Preencha o nome de apresentação')
+
+    fireEvent.change(basicProfileSection().getByLabelText('Nome de apresentação'), { target: { value: '  Ana Silva  ' } })
+    fireEvent.change(basicProfileSection().getByLabelText('Telefone de contacto'), { target: { value: ' +351 912 345 678 ' } })
+    fireEvent.change(basicProfileSection().getByLabelText('Zona aproximada'), { target: { value: ' Boavista ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar perfil e continuar' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('autoriza guardar estes dados')
+    expect(calls.some((call) => call.method === 'POST' && call.url === '/api/v1/caregivers')).toBe(false)
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'O cuidador autoriza guardar estes dados na sua conta' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar perfil e continuar' }))
+
+    await screen.findByRole('heading', { name: 'Contactos de emergência', level: 2 })
+    const createCall = calls.find((call) => call.method === 'POST' && call.url === '/api/v1/caregivers')
+    expect(createCall.body).toEqual({
+      displayName: 'Ana Silva',
+      phoneNumber: '+351 912 345 678',
+      coarseLocation: 'Boavista'
+    })
+    expect(createCall.headers.Authorization).toBe('Bearer caregiver-token')
+    expect(screen.getByRole('button', { name: 'Continuar para revisão' })).toBeDisabled()
+
+    fireEvent.submit(screen.getByRole('form', { name: 'Adicionar contacto de emergência' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Indique o nome e o telefone do contacto')
+
+    const contactForm = within(screen.getByRole('form', { name: 'Adicionar contacto de emergência' }))
+    fireEvent.change(contactForm.getByLabelText('Nome do contacto'), { target: { value: 'João Silva' } })
+    fireEvent.change(contactForm.getByLabelText('Telefone do contacto'), { target: { value: '+351 913 000 000' } })
+    fireEvent.change(contactForm.getByLabelText('Relação (opcional)'), { target: { value: 'Filho' } })
+    fireEvent.change(contactForm.getByLabelText('Email do contacto (opcional)'), { target: { value: 'joao@example.com' } })
+    fireEvent.click(contactForm.getByRole('button', { name: 'Adicionar contacto' }))
+
+    await screen.findByRole('link', { name: 'Ligar para João Silva' })
+    expect(screen.getByRole('button', { name: 'Continuar para revisão' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar para revisão' }))
+    await screen.findByRole('heading', { name: 'Rever e concluir', level: 2 })
+    const review = within(screen.getByRole('region', { name: 'Rever e concluir' }))
+    expect(review.getByText('Ana Silva')).toBeInTheDocument()
+    expect(review.getByText('Boavista')).toBeInTheDocument()
+    expect(review.getByRole('link', { name: 'Ligar para João Silva' })).toHaveAttribute('href', 'tel:+351 913 000 000')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Concluir configuração' }))
+    await screen.findByRole('heading', { name: 'Do que precisa agora?' })
+    expect(window.location.hash).toBe('#/inicio')
+    expect(screen.getByText('Um toque pesquisa na sua zona: Boavista.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ligar para João Silva' })).toBeInTheDocument()
+  })
+
+  it('pre-fills assisted setup for an existing profile, updates with PATCH and manages contacts', async () => {
+    const calls = mockAssistedSetupBackend({ initialProfile: dashboardProfile })
+    render(<App />)
+    await loginAsCaregiver()
+    await screen.findByText('Um toque pesquisa na sua zona: Boavista.')
+
+    fireEvent.click(screen.getByRole('link', { name: 'A minha rede' }))
+    fireEvent.click(await screen.findByRole('link', { name: /Configurar com ajuda de um familiar/i }))
+
+    const section = await screen.findByRole('region', { name: 'Dados básicos do cuidador' })
+    await waitFor(() => {
+      expect(within(section).getByLabelText('Nome de apresentação')).toHaveValue('Ana')
+    })
+    expect(within(section).getByLabelText('Telefone de contacto')).toHaveValue('+351910000001')
+    expect(within(section).getByLabelText('Zona aproximada')).toHaveValue('Boavista')
+
+    fireEvent.change(within(section).getByLabelText('Zona aproximada'), { target: { value: 'Campanhã' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'O cuidador autoriza guardar estes dados na sua conta' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar perfil e continuar' }))
+
+    await screen.findByRole('heading', { name: 'Contactos de emergência', level: 2 })
+    expect(calls.some((call) => call.method === 'POST' && call.url === '/api/v1/caregivers')).toBe(false)
+    const patchCall = calls.find((call) => call.method === 'PATCH' && call.url === '/api/v1/caregivers/caregiver-1')
+    expect(patchCall.body.coarseLocation).toBe('Campanhã')
+    expect(screen.getByRole('link', { name: 'Ligar para João' })).toBeInTheDocument()
+
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Remover João' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Continuar para revisão' })).toBeDisabled()
+    })
+    expect(calls.some((call) => call.method === 'DELETE'
+      && call.url === '/api/v1/caregivers/caregiver-1/emergency-contacts/contact-1')).toBe(true)
+    confirmSpy.mockRestore()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Voltar aos dados básicos' }))
+    expect(basicProfileSection().getByLabelText('Zona aproximada')).toHaveValue('Campanhã')
+  })
+
+  it('recovers from a profile conflict by updating the caregiver existing profile', async () => {
+    const existing = { ...dashboardProfile, id: 'caregiver-1' }
+    const calls = mockAssistedSetupBackend({
+      initialProfile: null,
+      profileResponses: {
+        getMe: (current) => current
+          ? { ok: true, json: async () => current }
+          : { ok: false, status: 404, json: async () => ({}) },
+        postProfile: () => ({ ok: false, status: 409, json: async () => ({}) })
+      }
+    })
+    // Simulate a profile that already exists on the server although /me initially returned 404.
+    let meLoads = 0
+    const baseFetch = global.fetch
+    global.fetch = vi.fn((url, options) => {
+      if (url === '/api/v1/caregivers/me' && !options?.method) {
+        meLoads += 1
+        if (meLoads === 1) return Promise.resolve({ ok: false, status: 404, json: async () => ({}) })
+        return Promise.resolve({ ok: true, json: async () => existing })
+      }
+      return baseFetch(url, options)
+    })
+
+    render(<App />)
+    await loginAsCaregiver()
+    fireEvent.click(screen.getByRole('link', { name: 'Abrir configuração acompanhada' }))
+    await screen.findByRole('region', { name: 'Dados básicos do cuidador' })
+
+    fireEvent.change(basicProfileSection().getByLabelText('Nome de apresentação'), { target: { value: 'Ana' } })
+    fireEvent.change(basicProfileSection().getByLabelText('Telefone de contacto'), { target: { value: '+351910000001' } })
+    fireEvent.change(basicProfileSection().getByLabelText('Zona aproximada'), { target: { value: 'Boavista' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'O cuidador autoriza guardar estes dados na sua conta' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar perfil e continuar' }))
+
+    await screen.findByRole('heading', { name: 'Contactos de emergência', level: 2 })
+    const patchCall = calls.find((call) => call.method === 'PATCH')
+    expect(patchCall?.url).toBe('/api/v1/caregivers/caregiver-1')
+  })
+
+  it('shows backend validation and authorization errors without advancing the wizard', async () => {
+    let failureStatus = 400
+    const calls = mockAssistedSetupBackend({
+      profileResponses: {
+        postProfile: () => ({ ok: false, status: failureStatus, json: async () => ({}) })
+      }
+    })
+    render(<App />)
+    await loginAsCaregiver()
+    fireEvent.click(screen.getByRole('link', { name: 'Abrir configuração acompanhada' }))
+    await screen.findByRole('region', { name: 'Dados básicos do cuidador' })
+
+    fireEvent.change(basicProfileSection().getByLabelText('Nome de apresentação'), { target: { value: 'Ana' } })
+    fireEvent.change(basicProfileSection().getByLabelText('Telefone de contacto'), { target: { value: '123' } })
+    fireEvent.change(basicProfileSection().getByLabelText('Zona aproximada'), { target: { value: 'Boavista' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'O cuidador autoriza guardar estes dados na sua conta' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar perfil e continuar' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Verifique os dados introduzidos')
+    expect(screen.getByRole('region', { name: 'Dados básicos do cuidador' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Contactos de emergência' })).not.toBeInTheDocument()
+
+    failureStatus = 403
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar perfil e continuar' }))
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Não tem permissão para alterar este perfil')
+    })
+    expect(calls.filter((call) => call.method === 'POST' && call.url === '/api/v1/caregivers')).toHaveLength(2)
+  })
+
+  it('does not expose assisted setup to anonymous users or non-caregiver roles', async () => {
+    window.history.replaceState({}, '', '/#/configuracao-acompanhada')
+    render(<App />)
+    await waitFor(() => {
+      expect(within(document.getElementById('view-assisted-setup'))
+        .getByText('Inicie sessão com uma conta autorizada para aceder a esta ferramenta.')).toBeInTheDocument()
+    })
+    expect(document.querySelector('#view-assisted-setup input')).toBeNull()
+    cleanup()
+    window.history.replaceState({}, '', '/')
+
+    global.fetch = vi.fn((url) => {
+      if (url === '/api/v1/auth/login') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ token: 'member-token', role: 'SUPPORT_MEMBER', permissions: [] })
+        })
+      }
+      if (url === '/api/v1/support-requests/assigned') {
+        return Promise.resolve({ ok: true, json: async () => [] })
+      }
+      return Promise.resolve({ ok: true, json: async () => services })
+    })
+
+    render(<App />)
+    await openLoginPage()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'rui@example.com' } })
+    fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+    await screen.findByRole('heading', { name: 'Pedidos para si' })
+
+    await act(async () => {
+      window.location.hash = '#/configuracao-acompanhada'
+    })
+    await waitFor(() => {
+      expect(within(document.getElementById('view-assisted-setup'))
+        .getByText('Inicie sessão com uma conta autorizada para aceder a esta ferramenta.')).toBeInTheDocument()
+    })
+    expect(document.querySelector('#view-assisted-setup input')).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Abrir configuração acompanhada' })).not.toBeInTheDocument()
+    expect(global.fetch.mock.calls.some(([url]) => url.startsWith('/api/v1/caregivers'))).toBe(false)
+  })
+
+  it('lets a volunteer register their district, support types, and toggle notifications', async () => {
+    const savedProfile = {
+      id: 'vol-1',
+      district: 'MADEIRA',
+      districtLabel: 'Região Autónoma da Madeira',
+      supportTypes: ['COMPANIONSHIP', 'SHOPPING'],
+      notificationsEnabled: true,
+      vettingStatus: 'PENDING',
+      eligibleForRequests: false
+    }
+    const updatedProfile = {
+      ...savedProfile,
+      notificationsEnabled: false
+    }
+
+    global.fetch = vi.fn((url, options = {}) => {
+      if (url === '/api/v1/auth/login') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ token: 'vol-token', role: 'VOLUNTEER', permissions: ['MANAGE_VOLUNTEER_PROFILE'] })
+        })
+      }
+      if (url === '/api/v1/auth/me') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ id: 'user-vol', email: 'ines@example.com', role: 'VOLUNTEER', permissions: ['MANAGE_VOLUNTEER_PROFILE'] })
+        })
+      }
+      if (url === '/api/v1/volunteers/me') {
+        return Promise.resolve({ ok: false, status: 404, json: async () => ({}) })
+      }
+      if (url === '/api/v1/volunteers' && options.method === 'POST') {
+        return Promise.resolve({ ok: true, status: 201, json: async () => savedProfile })
+      }
+      if (url === '/api/v1/volunteers/vol-1' && options.method === 'PATCH') {
+        return Promise.resolve({ ok: true, status: 200, json: async () => updatedProfile })
+      }
+      return Promise.resolve({ ok: true, json: async () => services })
+    })
+
+    render(<App />)
+    await screen.findByText('Farmácia da Boavista')
+
+    await openLoginPage()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ines@example.com' } })
+    fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+
+    expect(await screen.findByRole('heading', { name: 'Preferências de voluntariado' })).toBeInTheDocument()
+
+    const districtSelect = screen.getByLabelText(/distrito ou região autónoma/i)
+    expect(districtSelect.querySelectorAll('option')).toHaveLength(20)
+    fireEvent.change(districtSelect, { target: { value: 'MADEIRA' } })
+    fireEvent.click(screen.getByLabelText('Companhia'))
+    fireEvent.click(screen.getByLabelText('Compras'))
+    fireEvent.click(screen.getByRole('button', { name: /guardar perfil de voluntário/i }))
+
+    expect(await screen.findByText(/perfil de voluntário guardado com notificações ativas/i)).toBeInTheDocument()
+    expect(screen.getByTestId('volunteer-vetting-status')).toHaveTextContent('Validação pendente')
+
+    fireEvent.click(screen.getByLabelText(/ativar notificações de voluntariado/i))
+    fireEvent.click(screen.getByRole('button', { name: /guardar perfil de voluntário/i }))
+
+    expect(await screen.findByText(/notificações estão desativadas/i)).toBeInTheDocument()
   })
 })
