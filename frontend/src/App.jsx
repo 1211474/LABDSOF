@@ -160,6 +160,7 @@ const TOOL_ROUTES = {
   services: '/servicos',
   assistant: '/assistente',
   network: '/rede',
+  assistedSetup: '/configuracao-acompanhada',
   requests: '/pedidos',
   volunteer: '/voluntario',
   provider: '/prestador',
@@ -172,6 +173,7 @@ const TOOL_TITLES = {
   services: 'Encontrar serviços',
   assistant: 'Assistente',
   network: 'A minha rede',
+  assistedSetup: 'Configuração acompanhada',
   requests: 'Pedidos recebidos',
   volunteer: 'Perfil de voluntário',
   provider: 'Os meus serviços',
@@ -1586,6 +1588,470 @@ function AssignedSupportRequests() {
   )
 }
 
+function assistedSetupErrorMessage(requestError) {
+  if (requestError?.status === 400) {
+    return 'Verifique os dados introduzidos. Use um nome, um telefone válido (ex.: +351 912 345 678) e uma zona aproximada.'
+  }
+  if (requestError?.status === 401) {
+    return 'A sessão terminou. Inicie sessão novamente com a conta do cuidador.'
+  }
+  if (requestError?.status === 403) {
+    return 'Não tem permissão para alterar este perfil. Esta configuração só decorre na sessão do próprio cuidador.'
+  }
+  return requestError?.message || 'Não foi possível guardar os dados. Tente novamente.'
+}
+
+function AssistedProfileSetup({ accountEmail, profile, profileStatus, onProfileChange, onCompleted }) {
+  const [step, setStep] = useState(1)
+  const [savedProfile, setSavedProfile] = useState(profile)
+  const [profileTouched, setProfileTouched] = useState(false)
+  const [displayName, setDisplayName] = useState(profile?.displayName ?? '')
+  const [phoneNumber, setPhoneNumber] = useState(profile?.phoneNumber ?? '')
+  const [coarseLocation, setCoarseLocation] = useState(profile?.coarseLocation ?? '')
+  const [consentGiven, setConsentGiven] = useState(false)
+  const [contactName, setContactName] = useState('')
+  const [contactPhone, setContactPhone] = useState('')
+  const [contactRelationship, setContactRelationship] = useState('')
+  const [contactEmail, setContactEmail] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [removingId, setRemovingId] = useState(null)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+
+  useEffect(() => {
+    if (!profile || profileTouched) return
+    setSavedProfile(profile)
+    setDisplayName(profile.displayName ?? '')
+    setPhoneNumber(profile.phoneNumber ?? '')
+    setCoarseLocation(profile.coarseLocation ?? '')
+  }, [profile, profileTouched])
+
+  function applyProfile(nextProfile) {
+    setSavedProfile(nextProfile)
+    onProfileChange(nextProfile)
+  }
+
+  const contacts = savedProfile?.emergencyContacts ?? []
+
+  async function handleBasicProfileSubmit(event) {
+    event.preventDefault()
+    setError('')
+    setMessage('')
+
+    if (!displayName.trim() || !phoneNumber.trim() || !coarseLocation.trim()) {
+      setError('Preencha o nome de apresentação, o telefone de contacto e a zona aproximada.')
+      return
+    }
+    if (!consentGiven) {
+      setError('Confirme que o cuidador autoriza guardar estes dados na sua conta.')
+      return
+    }
+
+    setSaving(true)
+    const payload = {
+      displayName: displayName.trim(),
+      phoneNumber: phoneNumber.trim(),
+      coarseLocation: coarseLocation.trim()
+    }
+
+    try {
+      let saved
+      if (savedProfile?.id) {
+        saved = await updateCaregiverProfile(savedProfile.id, payload)
+      } else {
+        try {
+          saved = await createCaregiverProfile(payload)
+        } catch (createError) {
+          if (createError.status !== 409) throw createError
+          const existing = await fetchCaregiverProfile()
+          saved = await updateCaregiverProfile(existing.id, payload)
+        }
+      }
+      applyProfile({ ...saved, emergencyContacts: saved.emergencyContacts ?? contacts })
+      setDisplayName(saved.displayName)
+      setPhoneNumber(saved.phoneNumber)
+      setCoarseLocation(saved.coarseLocation)
+      setMessage('Dados básicos guardados na conta do cuidador.')
+      setStep(2)
+    } catch (requestError) {
+      setError(assistedSetupErrorMessage(requestError))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleAssistedContactSubmit(event) {
+    event.preventDefault()
+    setError('')
+    setMessage('')
+
+    if (!contactName.trim() || !contactPhone.trim()) {
+      setError('Indique o nome e o telefone do contacto.')
+      return
+    }
+
+    setSaving(true)
+    try {
+      const contact = await addEmergencyContact(savedProfile.id, {
+        displayName: contactName.trim(),
+        phoneNumber: contactPhone.trim(),
+        relationship: contactRelationship.trim(),
+        email: contactEmail.trim()
+      })
+      applyProfile({
+        ...savedProfile,
+        emergencyContacts: [...contacts, contact]
+      })
+      setContactName('')
+      setContactPhone('')
+      setContactRelationship('')
+      setContactEmail('')
+      setMessage('Contacto de emergência adicionado.')
+    } catch (requestError) {
+      setError(assistedSetupErrorMessage(requestError))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleAssistedContactRemove(contactId) {
+    if (!window.confirm('Remover este contacto de emergência?')) return
+    setError('')
+    setMessage('')
+    setRemovingId(contactId)
+    try {
+      await removeEmergencyContact(savedProfile.id, contactId)
+      applyProfile({
+        ...savedProfile,
+        emergencyContacts: contacts.filter((contact) => contact.id !== contactId)
+      })
+      setMessage('Contacto de emergência removido.')
+    } catch (requestError) {
+      setError(assistedSetupErrorMessage(requestError))
+    } finally {
+      setRemovingId(null)
+    }
+  }
+
+  function goToStep(nextStep) {
+    setError('')
+    setMessage('')
+    setStep(nextStep)
+  }
+
+  return (
+    <>
+      <ToolHeading
+        name="network"
+        title="Configuração acompanhada"
+        description="Um familiar pode ajudar o cuidador a preencher o perfil básico e os contactos de emergência, diretamente na conta do cuidador."
+      />
+
+      <section className="mb-6 rounded-2xl border-2 border-sky-800 bg-sky-50 p-5" aria-labelledby="assisted-session-title">
+        <h2 id="assisted-session-title" className="text-xl font-bold">Esta configuração decorre na sessão do cuidador</h2>
+        <p className="mt-2 break-all text-slate-800">
+          Conta autenticada: <strong>{accountEmail}</strong>
+        </p>
+        <p className="mt-2 text-slate-800">
+          O familiar ajuda a preencher os campos junto do cuidador, mas não acede a outra conta.
+          Não introduza moradas exatas, diagnósticos, notas médicas ou documentos.
+        </p>
+        {profileStatus === 'loading' ? (
+          <p className="mt-2 font-semibold" role="status">A carregar os dados atuais do perfil...</p>
+        ) : null}
+      </section>
+
+      <ol aria-label="Passos da configuração" className="mb-6 grid gap-3 sm:grid-cols-3">
+        {[
+          [1, '1. Perfil básico'],
+          [2, '2. Contactos de emergência'],
+          [3, '3. Rever e concluir']
+        ].map(([number, label]) => (
+          <li
+            key={number}
+            aria-current={step === number ? 'step' : undefined}
+            className={`rounded-xl border-2 px-4 py-3 font-bold ${
+              step === number
+                ? 'border-emerald-950 bg-emerald-950 text-white'
+                : 'border-slate-400 bg-white text-slate-900'
+            }`}
+          >
+            {label}
+          </li>
+        ))}
+      </ol>
+
+      {message ? <p className="mb-4 font-semibold text-emerald-950" role="status">{message}</p> : null}
+      {error ? <p className="mb-4 font-semibold text-red-950" role="alert">{error}</p> : null}
+
+      {step === 1 ? (
+        <section className="mb-8 rounded-2xl border-2 border-emerald-800 bg-emerald-50 p-5" aria-labelledby="assisted-step-profile-title">
+          <h2 id="assisted-step-profile-title" className="text-2xl font-bold">Dados básicos do cuidador</h2>
+          <p className="mt-2 text-slate-800">
+            Estes dados ajudam a apresentar a zona de pesquisa e a identificar o cuidador nos pedidos de apoio.
+          </p>
+          <form aria-label="Dados básicos do cuidador" className="mt-4 grid gap-4 sm:grid-cols-2" onSubmit={handleBasicProfileSubmit}>
+            <label>
+              <span className="block font-semibold">Nome de apresentação</span>
+              <input
+                className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                value={displayName}
+                onChange={(event) => {
+                  setProfileTouched(true)
+                  setDisplayName(event.target.value)
+                }}
+                maxLength={120}
+                required
+              />
+            </label>
+            <label>
+              <span className="block font-semibold">Telefone de contacto</span>
+              <input
+                className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                value={phoneNumber}
+                onChange={(event) => {
+                  setProfileTouched(true)
+                  setPhoneNumber(event.target.value)
+                }}
+                placeholder="+351 912 345 678"
+                type="tel"
+                maxLength={40}
+                required
+              />
+            </label>
+            <div className="sm:col-span-2">
+              <label>
+                <span className="block font-semibold">Zona aproximada</span>
+                <input
+                  aria-describedby="assisted-location-hint"
+                  className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                  value={coarseLocation}
+                  onChange={(event) => {
+                    setProfileTouched(true)
+                    setCoarseLocation(event.target.value)
+                  }}
+                  placeholder="Ex.: Boavista"
+                  maxLength={120}
+                  required
+                />
+              </label>
+              <p id="assisted-location-hint" className="mt-1 text-sm text-slate-700">
+                Indique apenas bairro ou paróquia, não a morada.
+              </p>
+            </div>
+            <label className="flex min-h-12 items-start gap-3 rounded-xl border-2 border-emerald-700 bg-white p-3 sm:col-span-2">
+              <input
+                className="mt-1 h-6 w-6 shrink-0"
+                type="checkbox"
+                checked={consentGiven}
+                onChange={(event) => setConsentGiven(event.target.checked)}
+              />
+              <span className="font-semibold">O cuidador autoriza guardar estes dados na sua conta</span>
+            </label>
+            <div className="sm:col-span-2">
+              <button
+                className="min-h-12 rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:opacity-60"
+                type="submit"
+                disabled={saving}
+              >
+                {saving ? 'A guardar...' : 'Guardar perfil e continuar'}
+              </button>
+            </div>
+          </form>
+        </section>
+      ) : null}
+
+      {step === 2 ? (
+        <section className="mb-8 rounded-2xl border-2 border-emerald-800 bg-emerald-50 p-5" aria-labelledby="assisted-step-contacts-title">
+          <h2 id="assisted-step-contacts-title" className="text-2xl font-bold">Contactos de emergência</h2>
+          <p className="mt-2 text-slate-800">
+            Adicione pelo menos uma pessoa de confiança. Sem um contacto guardado, o cuidador ainda não consegue enviar pedidos de apoio.
+          </p>
+
+          {contacts.length ? (
+            <ul className="mt-4 space-y-3">
+              {contacts.map((contact) => (
+                <li key={contact.id} className="rounded-xl border-2 border-emerald-200 bg-white p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="font-bold">{contact.displayName}</p>
+                      <p className="text-slate-700">
+                        {contact.phoneNumber}{contact.relationship ? ` · ${contact.relationship}` : ''}
+                      </p>
+                      {contact.email ? (
+                        <p className="break-all text-sm text-slate-700">Responde com a conta {contact.email}</p>
+                      ) : null}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <a
+                        aria-label={`Ligar para ${contact.displayName}`}
+                        className="inline-flex min-h-12 items-center rounded-lg border-2 border-emerald-700 px-3 py-2 font-bold text-emerald-900"
+                        href={`tel:${contact.phoneNumber}`}
+                      >
+                        Ligar
+                      </a>
+                      <button
+                        aria-label={`Remover ${contact.displayName}`}
+                        className="inline-flex min-h-12 items-center rounded-lg border-2 border-red-700 px-3 py-2 font-bold text-red-900 disabled:opacity-60"
+                        type="button"
+                        disabled={removingId !== null || saving}
+                        onClick={() => void handleAssistedContactRemove(contact.id)}
+                      >
+                        Remover
+                      </button>
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-4 font-semibold">Ainda não há contactos de emergência guardados.</p>
+          )}
+
+          <form aria-label="Adicionar contacto de emergência" className="mt-6 border-t-2 border-emerald-200 pt-5" onSubmit={handleAssistedContactSubmit}>
+            <h3 className="text-xl font-bold">Adicionar contacto de emergência</h3>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <label>
+                <span className="block font-semibold">Nome do contacto</span>
+                <input
+                  className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                  value={contactName}
+                  onChange={(event) => setContactName(event.target.value)}
+                  maxLength={120}
+                  required
+                />
+              </label>
+              <label>
+                <span className="block font-semibold">Telefone do contacto</span>
+                <input
+                  className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                  value={contactPhone}
+                  onChange={(event) => setContactPhone(event.target.value)}
+                  placeholder="+351 912 345 678"
+                  type="tel"
+                  maxLength={40}
+                  required
+                />
+              </label>
+              <label>
+                <span className="block font-semibold">Relação (opcional)</span>
+                <input
+                  className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                  value={contactRelationship}
+                  onChange={(event) => setContactRelationship(event.target.value)}
+                  placeholder="Ex.: Filha, vizinho"
+                  maxLength={60}
+                />
+              </label>
+              <label>
+                <span className="block font-semibold">Email do contacto (opcional)</span>
+                <input
+                  aria-describedby="assisted-contact-email-hint"
+                  className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                  value={contactEmail}
+                  onChange={(event) => setContactEmail(event.target.value)}
+                  type="email"
+                  maxLength={320}
+                />
+              </label>
+              <p id="assisted-contact-email-hint" className="text-sm text-slate-700 sm:col-span-2">
+                Use o email da conta de rede de apoio desta pessoa no CareBnB para que ela possa aceitar ou recusar os pedidos.
+              </p>
+            </div>
+            <button
+              className="mt-4 min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 disabled:opacity-60"
+              type="submit"
+              disabled={saving || removingId !== null}
+            >
+              {saving ? 'A guardar...' : 'Adicionar contacto'}
+            </button>
+          </form>
+
+          <div className="mt-6 flex flex-wrap gap-3">
+            <button
+              className="min-h-12 rounded-xl border-2 border-slate-700 bg-white px-5 py-3 font-bold hover:bg-slate-100"
+              type="button"
+              onClick={() => goToStep(1)}
+            >
+              Voltar aos dados básicos
+            </button>
+            <button
+              className="min-h-12 rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-60"
+              type="button"
+              disabled={!contacts.length || saving || removingId !== null}
+              onClick={() => goToStep(3)}
+            >
+              Continuar para revisão
+            </button>
+          </div>
+          {!contacts.length ? (
+            <p className="mt-2 text-sm font-semibold text-slate-800">Adicione pelo menos um contacto para continuar.</p>
+          ) : null}
+        </section>
+      ) : null}
+
+      {step === 3 && savedProfile ? (
+        <section className="mb-8 rounded-2xl border-2 border-emerald-800 bg-emerald-50 p-5" aria-labelledby="assisted-step-review-title">
+          <h2 id="assisted-step-review-title" className="text-2xl font-bold">Rever e concluir</h2>
+          <p className="mt-2 text-slate-800">
+            Os dados e os contactos abaixo já estão guardados na conta do cuidador. Confirme com o cuidador antes de terminar.
+          </p>
+          <dl className="mt-4 grid gap-3 rounded-xl border-2 border-emerald-200 bg-white p-4 sm:grid-cols-3">
+            <div>
+              <dt className="font-semibold text-slate-700">Nome de apresentação</dt>
+              <dd className="text-lg font-bold">{savedProfile.displayName}</dd>
+            </div>
+            <div>
+              <dt className="font-semibold text-slate-700">Telefone de contacto</dt>
+              <dd className="text-lg font-bold">{savedProfile.phoneNumber}</dd>
+            </div>
+            <div>
+              <dt className="font-semibold text-slate-700">Zona aproximada</dt>
+              <dd className="text-lg font-bold">{savedProfile.coarseLocation}</dd>
+            </div>
+          </dl>
+
+          <h3 className="mt-5 text-xl font-bold">Contactos de emergência guardados</h3>
+          <ul className="mt-2 space-y-2">
+            {contacts.map((contact) => (
+              <li key={contact.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-emerald-200 bg-white p-3">
+                <span>
+                  <strong>{contact.displayName}</strong> · {contact.phoneNumber}
+                  {contact.relationship ? ` · ${contact.relationship}` : ''}
+                </span>
+                <a
+                  aria-label={`Ligar para ${contact.displayName}`}
+                  className="inline-flex min-h-12 items-center rounded-lg border-2 border-emerald-700 px-4 py-2 font-bold text-emerald-900"
+                  href={`tel:${contact.phoneNumber}`}
+                >
+                  Ligar
+                </a>
+              </li>
+            ))}
+          </ul>
+
+          <div className="mt-6 flex flex-wrap gap-3">
+            <button
+              className="min-h-12 rounded-xl border-2 border-slate-700 bg-white px-5 py-3 font-bold hover:bg-slate-100"
+              type="button"
+              onClick={() => goToStep(2)}
+            >
+              Voltar aos contactos
+            </button>
+            <button
+              className="min-h-12 rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900"
+              type="button"
+              onClick={() => onCompleted(savedProfile)}
+            >
+              Concluir configuração
+            </button>
+          </div>
+        </section>
+      ) : null}
+    </>
+  )
+}
+
 export default function App() {
   const [authUser, setAuthUser] = useState(null)
   const [activeView, setActiveView] = useState(() => viewFromHash(window.location.hash))
@@ -1923,6 +2389,25 @@ export default function App() {
     } finally {
       setSupportRequestLoading(false)
     }
+  }
+
+  function handleAssistedProfileChange(profile) {
+    setCareProfile(profile)
+    setCareProfileStatus('ready')
+    setProfileName(profile.displayName)
+    setProfilePhone(profile.phoneNumber)
+    setProfileLocation(profile.coarseLocation)
+    setSupportLocation(profile.coarseLocation)
+    setSupportContactId((current) =>
+      profile.emergencyContacts?.some((contact) => contact.id === current)
+        ? current
+        : (profile.emergencyContacts?.[0]?.id ?? '')
+    )
+  }
+
+  function handleAssistedSetupCompleted(profile) {
+    handleAssistedProfileChange(profile)
+    navigateToView('dashboard')
   }
 
   function handleLogout() {
@@ -2620,6 +3105,19 @@ export default function App() {
           </a>
         </section>
 
+        <section className="mb-8 rounded-2xl border-2 border-sky-800 bg-sky-50 p-5" aria-labelledby="dashboard-assisted-setup-title">
+          <h2 id="dashboard-assisted-setup-title" className="text-2xl font-bold">Configurar perfil com ajuda de um familiar</h2>
+          <p className="mt-1 text-slate-800">
+            Um familiar pode acompanhá-lo passo a passo para preencher o perfil básico e os contactos de emergência nesta conta.
+          </p>
+          <a
+            className="mt-3 inline-flex min-h-12 items-center rounded-xl bg-sky-800 px-5 py-3 font-bold text-white hover:bg-sky-900"
+            href={`#${TOOL_ROUTES.assistedSetup}`}
+          >
+            Abrir configuração acompanhada
+          </a>
+        </section>
+
         <section className="mb-8 rounded-2xl border-2 border-amber-800 bg-amber-50 p-5" aria-labelledby="dashboard-requests-title">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 id="dashboard-requests-title" className="text-2xl font-bold">Os meus pedidos de apoio</h2>
@@ -2946,6 +3444,20 @@ export default function App() {
       )}
       </div>
 
+      <div id="view-assisted-setup" hidden={activeView !== 'assistedSetup'}>
+      {authUser?.role === 'CAREGIVER' ? (
+        <AssistedProfileSetup
+          accountEmail={authUser.email}
+          profile={careProfile}
+          profileStatus={careProfileStatus}
+          onProfileChange={handleAssistedProfileChange}
+          onCompleted={handleAssistedSetupCompleted}
+        />
+      ) : (
+        <AccessPrompt name="network" title="Configuração acompanhada" />
+      )}
+      </div>
+
       <div id="view-volunteer" hidden={activeView !== 'volunteer'}>
       {authUser?.role === 'VOLUNTEER' ? (
         <>
@@ -2981,6 +3493,12 @@ export default function App() {
           <p className="mt-2 text-slate-800">
             Guarde apenas informação operacional. Não introduza diagnósticos, notas médicas ou documentos.
           </p>
+          <a
+            className="mt-3 inline-flex min-h-12 items-center font-bold underline"
+            href={`#${TOOL_ROUTES.assistedSetup}`}
+          >
+            Configurar com ajuda de um familiar (configuração acompanhada)
+          </a>
 
           <form className="mt-4 grid gap-4 sm:grid-cols-2" onSubmit={handleProfileSubmit}>
             <label>
