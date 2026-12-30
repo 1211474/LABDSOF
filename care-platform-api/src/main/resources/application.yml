@@ -36,6 +36,9 @@ care-platform:
     poll-ms: ${NOTIFICATION_POLL_MS:5000}
     max-attempts: ${NOTIFICATION_MAX_ATTEMPTS:3}
     backoff-ms: ${NOTIFICATION_BACKOFF_MS:30000}
+  requests:
+    expiry-worker-enabled: ${SUPPORT_REQUEST_EXPIRY_WORKER_ENABLED:true}
+    expiry-poll-ms: ${SUPPORT_REQUEST_EXPIRY_POLL_MS:60000}
   external-data:
     enabled: ${EXTERNAL_DATA_ENABLED:true}
     base-url: ${EXTERNAL_DATA_BASE_URL:https://dados.gov.pt}

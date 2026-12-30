@@ -352,6 +352,12 @@ export function answerSupportRequest(id, status) {
     body: JSON.stringify({ status })
   })
 }
+
+export function cancelSupportRequest(id) {
+  return supportRequestCall(`${id}/cancel`, 'Não foi possível cancelar o pedido de apoio.', {
+    method: 'PATCH'
+  })
+}
 export async function askNavigator(query) {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 8000)

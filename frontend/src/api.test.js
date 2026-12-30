@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   assignProviderOrganisation,
   askNavigator,
+  cancelSupportRequest,
   createSupportRequest,
   createVolunteerProfile,
   fetchAdminOrganisations,
@@ -139,6 +140,39 @@ describe('authenticated API requests', () => {
       await expect(fetchSupportRequests()).rejects.toMatchObject({
         message: 'Pedido de apoio não encontrado',
         status: 404
+      })
+    })
+  })
+
+  describe('cancelSupportRequest', () => {
+    afterEach(() => {
+      vi.restoreAllMocks()
+      window.localStorage.clear()
+    })
+
+    it('sends an authenticated PATCH to the cancel endpoint and returns the updated request', async () => {
+      window.localStorage.setItem('carebnb.token', 'caregiver-token')
+      const cancelled = { id: 'request-9', status: 'CANCELLED' }
+      global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => cancelled })
+
+      await expect(cancelSupportRequest('request-9')).resolves.toEqual(cancelled)
+      expect(global.fetch).toHaveBeenCalledWith('/api/v1/support-requests/request-9/cancel', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer caregiver-token' }
+      })
+    })
+
+    it('exposes the HTTP status and fallback message on conflict', async () => {
+      window.localStorage.setItem('carebnb.token', 'caregiver-token')
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 409,
+        json: async () => ({})
+      })
+
+      await expect(cancelSupportRequest('request-9')).rejects.toMatchObject({
+        message: 'Não foi possível cancelar o pedido de apoio.',
+        status: 409
       })
     })
   })

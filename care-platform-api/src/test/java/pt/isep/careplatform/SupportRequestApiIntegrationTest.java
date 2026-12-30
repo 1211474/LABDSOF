@@ -17,6 +17,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import pt.isep.careplatform.entity.Caregiver;
 import pt.isep.careplatform.entity.EmergencyContact;
+import pt.isep.careplatform.entity.NotificationKind;
 import pt.isep.careplatform.entity.NotificationOutbox;
 import pt.isep.careplatform.entity.OutboxStatus;
 import pt.isep.careplatform.entity.SupportRequest;
@@ -144,7 +145,7 @@ class SupportRequestApiIntegrationTest {
                 .andExpect(jsonPath("$.notification.status").value("PENDING"))
                 .andExpect(jsonPath("$.notification.attempts").value(0));
 
-        NotificationOutbox outbox = outboxRepository.findBySupportRequest_Id(UUID.fromString(id)).orElseThrow();
+        NotificationOutbox outbox = outboxRepository.findBySupportRequest_IdAndKind(UUID.fromString(id), NotificationKind.REQUEST_CREATED).orElseThrow();
         processor.processDue();
 
         mockMvc.perform(get("/api/v1/support-requests/" + id)
@@ -168,11 +169,11 @@ class SupportRequestApiIntegrationTest {
         String token = tokenFor("ana@example.com");
         String id = createSupportRequest(token, anaContactId);
 
-        NotificationOutbox outbox = outboxRepository.findBySupportRequest_Id(UUID.fromString(id)).orElseThrow();
+        NotificationOutbox outbox = outboxRepository.findBySupportRequest_IdAndKind(UUID.fromString(id), NotificationKind.REQUEST_CREATED).orElseThrow();
         for (int attempt = 0; attempt < 3; attempt++) {
             clock.setInstant(outbox.getNextAttemptAt());
             processor.processDue();
-            outbox = outboxRepository.findBySupportRequest_Id(UUID.fromString(id)).orElseThrow();
+            outbox = outboxRepository.findBySupportRequest_IdAndKind(UUID.fromString(id), NotificationKind.REQUEST_CREATED).orElseThrow();
         }
 
         mockMvc.perform(get("/api/v1/support-requests/" + id)
@@ -197,7 +198,7 @@ class SupportRequestApiIntegrationTest {
         String anaRequestId = createSupportRequest(anaToken, anaContactId);
         String brunoRequestId = createSupportRequest(brunoToken, brunoContactId);
 
-        NotificationOutbox anaOutbox = outboxRepository.findBySupportRequest_Id(UUID.fromString(anaRequestId)).orElseThrow();
+        NotificationOutbox anaOutbox = outboxRepository.findBySupportRequest_IdAndKind(UUID.fromString(anaRequestId), NotificationKind.REQUEST_CREATED).orElseThrow();
         processor.processDue();
 
         String body = mockMvc.perform(get("/api/v1/support-requests")
@@ -349,7 +350,7 @@ class SupportRequestApiIntegrationTest {
         assertThat(notificationFields).containsExactlyInAnyOrder(
                 "status", "attempts", "lastError", "deliveredAt");
 
-        NotificationOutbox outbox = outboxRepository.findBySupportRequest_Id(UUID.fromString(id)).orElseThrow();
+        NotificationOutbox outbox = outboxRepository.findBySupportRequest_IdAndKind(UUID.fromString(id), NotificationKind.REQUEST_CREATED).orElseThrow();
         assertThat(outbox.getMessage()).doesNotContain("Ana Silva", "+351910000001");
     }
 

@@ -67,6 +67,12 @@ public class SupportRequestController {
         return answerService.answer(authentication.getName(), id, request.status());
     }
 
+    @PatchMapping("/{id}/cancel")
+    @PreAuthorize("hasRole('CAREGIVER')")
+    public SupportRequestResponse cancel(Authentication authentication, @PathVariable UUID id) {
+        return supportRequestService.cancel(authentication.getName(), id);
+    }
+
     @GetMapping("/{id}")
     public SupportRequestResponse get(Authentication authentication, @PathVariable UUID id) {
         return supportRequestService.get(authentication.getName(), id);

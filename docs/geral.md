@@ -789,7 +789,7 @@ We built a story map to create a clear, prioritised product backlog. It shows ho
 | E6 | Service information | Provider verification and updates, information validity, external data source |
 | E7 | Inclusive, privacy-first design | Accessible mobile-first UI, data minimisation |
 | E8 | Quality and operations | Automated tests, CI/CD, logging, health checks, metrics, failure handling |
-| E9 | Volunteer network | Volunteer registration, district/support-type preferences, notification opt-in and vetting lifecycle |
+| E9 | Volunteer network | Volunteer registration, support preferences and vetting; cancelling and automatically expiring support requests |
 
 # Product Backlog
 Stories are estimated with standard Fibonacci story points (1, 2, 3, 5, 8, 13) and must meet the project's Definition of Ready (DoR). Estimates are the first team proposal and should be confirmed in planning.
@@ -859,6 +859,14 @@ Stories are estimated with standard Fibonacci story points (1, 2, 3, 5, 8, 13) a
 
 > US39 is a short decision task (spike); the external data source has not been decided yet.
 
+## Additional backlog items (post-snapshot additions)
+
+Stories added after the original ClickUp backlog snapshot. They are not included in the original Release 1/2 point totals above; US50 builds on US12–US14 and US21–US22 and targets the same release as those request-lifecycle stories.
+
+| ID | Epic | Title | User Story Description | Priority (MoSCoW) | Estimate (Pts) |
+| ---| ---| ---| ---| ---| --- |
+| US50 | E9 | Cancel and expire requests | As a caregiver, I want to cancel a request I no longer need, and old requests to expire on their own. | Should | 3 |
+
 ## Summary by epic
 
 | Epic | Stories |
@@ -871,7 +879,7 @@ Stories are estimated with standard Fibonacci story points (1, 2, 3, 5, 8, 13) a
 | E6 Service information | US15, US16, US23, US24, US25, US32, US39, US40 |
 | E7 Inclusive, privacy-first design | US33, US34 |
 | E8 Quality and operations | US35, US36, US37, US38 |
-| E9 Volunteer network | US45 |
+| E9 Volunteer network | US45, US50 |
 
 # Acceptance Criteria
 Acceptance criteria (Given / When / Then) for the Release 1 stories. Stories without criteria still have to be defined before they meet the DoR.
@@ -1156,6 +1164,26 @@ Given an audit record is read,
 When it is displayed,
 Then it must not expose secrets or unnecessary sensitive user information.
 ```
+
+### US50: Cancel and expire requests
+
+Acceptance criteria agreed for US50 (in the original story wording, "OPEN" denotes a request that nobody has accepted yet — `CREATED`, `NOTIFIED` or `NOTIFICATION_FAILED` in the domain enum):
+
+```gherkin
+Given an OPEN or ACCEPTED request,
+When the caregiver cancels it,
+Then its state becomes CANCELLED and the assigned volunteer (if any) is notified.
+
+Given the requested date and time has passed with no one accepting,
+Then a scheduled job sets the request to EXPIRED and removes it from inboxes.
+```
+
+Additional invariants enforced by the implementation:
+- Only the owning caregiver can cancel (`401` unauthenticated, `403` non-caregiver role, `404` for another caregiver's request or an unknown id).
+- Cancelling an already `CANCELLED` request is idempotent and never enqueues a second cancellation notification; `DECLINED` or `EXPIRED` requests cannot be cancelled (`409`).
+- The cancellation notification outbox row is written in the same transaction as the `CANCELLED` status change and delivered by the bounded-retry, idempotent outbox processor. Any initial notification still `PENDING` is cancelled so it is not sent after cancellation/expiry.
+- `ACCEPTED` requests never expire automatically. `CANCELLED`, `EXPIRED`, and past-due unanswered requests are excluded from support member inboxes and reject late answers with `409`. Late notification results never overwrite `CANCELLED` or `EXPIRED`.
+
 
 ### US27: Set up the care profile on behalf of a caregiver
 

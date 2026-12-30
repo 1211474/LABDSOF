@@ -46,6 +46,10 @@ public class NotificationOutbox {
     @Column(nullable = false, length = 30)
     private OutboxStatus status;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "kind", nullable = false, length = 30)
+    private NotificationKind kind;
+
     @Column(nullable = false)
     private int attempts;
 
@@ -74,6 +78,17 @@ public class NotificationOutbox {
             String message,
             Instant createdAt
     ) {
+        this(supportRequest, deliveryKey, destination, message, createdAt, NotificationKind.REQUEST_CREATED);
+    }
+
+    public NotificationOutbox(
+            SupportRequest supportRequest,
+            UUID deliveryKey,
+            String destination,
+            String message,
+            Instant createdAt,
+            NotificationKind kind
+    ) {
         this.supportRequest = supportRequest;
         this.deliveryKey = deliveryKey;
         this.destination = destination;
@@ -82,6 +97,7 @@ public class NotificationOutbox {
         this.nextAttemptAt = createdAt;
         this.attempts = 0;
         this.status = OutboxStatus.PENDING;
+        this.kind = kind;
     }
 
     public UUID getId() {
@@ -106,6 +122,17 @@ public class NotificationOutbox {
 
     public OutboxStatus getStatus() {
         return status;
+    }
+
+    public NotificationKind getKind() {
+        return kind;
+    }
+
+    /** Stops a not-yet-delivered notification (e.g. a request cancelled before first delivery). */
+    public void markCancelled() {
+        if (status == OutboxStatus.PENDING) {
+            this.status = OutboxStatus.CANCELLED;
+        }
     }
 
     public int getAttempts() {
