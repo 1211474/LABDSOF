@@ -101,6 +101,10 @@ the selected filters and include the service `source`, verification state, locat
 and `lastUpdated` timestamp. The frontend displays these trust signals and a phone contact
 action for each result.
 
+On mobile, use **Filtros de pesquisa** to expand the service type, status and accessibility
+filters. The panel closes after searching while retaining the selected values. Results remain
+in a single column with a direct phone action when available and a reminder to confirm availability.
+
 ### Filter by accessibility needs (US18)
 
 Repeat `accessibilityTags` to filter by accessibility. A service must declare **every** selected tag:
