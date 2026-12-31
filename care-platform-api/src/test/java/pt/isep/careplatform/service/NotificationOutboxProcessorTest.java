@@ -8,6 +8,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import pt.isep.careplatform.config.NotificationProperties;
 import pt.isep.careplatform.entity.Caregiver;
 import pt.isep.careplatform.entity.EmergencyContact;
+import pt.isep.careplatform.entity.NotificationKind;
 import pt.isep.careplatform.entity.NotificationOutbox;
 import pt.isep.careplatform.entity.OutboxStatus;
 import pt.isep.careplatform.entity.SupportRequest;
@@ -163,6 +164,51 @@ class NotificationOutboxProcessorTest {
         processor.processDue();
 
         verify(gateway, never()).deliver(any(), any(), any());
+    }
+
+    @Test
+    void cancellationNotificationDeliveryNeverMarksRequestNotified() {
+        NotificationOutbox cancellation = new NotificationOutbox(
+                request,
+                UUID.fromString("22222222-2222-2222-2222-222222222222"),
+                "+351910000002",
+                "Pedido de apoio cancelado.",
+                clock.instant(),
+                NotificationKind.REQUEST_CANCELLED
+        );
+        when(outboxRepository.findByStatusAndNextAttemptAtLessThanEqual(any(), any()))
+                .thenReturn(List.of(cancellation));
+
+        processor.processDue();
+
+        assertThat(cancellation.getStatus()).isEqualTo(OutboxStatus.SENT);
+        assertThat(request.getStatus()).isEqualTo(SupportRequestStatus.CREATED);
+        verify(gateway).deliver(cancellation.getDeliveryKey(), cancellation.getDestination(), cancellation.getMessage());
+    }
+
+    @Test
+    void permanentFailureOfCancellationNotificationNeverMarksRequestFailed() {
+        doThrow(new NotificationDeliveryException("provider down"))
+                .when(gateway)
+                .deliver(any(), any(), any());
+        NotificationOutbox cancellation = new NotificationOutbox(
+                request,
+                UUID.fromString("33333333-3333-3333-3333-333333333333"),
+                "+351910000002",
+                "Pedido de apoio cancelado.",
+                clock.instant(),
+                NotificationKind.REQUEST_CANCELLED
+        );
+        when(outboxRepository.findByStatusAndNextAttemptAtLessThanEqual(any(), any()))
+                .thenReturn(List.of(cancellation));
+
+        for (int attempt = 0; attempt < 3; attempt++) {
+            processor.processDue();
+            clock.setInstant(cancellation.getNextAttemptAt());
+        }
+
+        assertThat(cancellation.getStatus()).isEqualTo(OutboxStatus.PERMANENTLY_FAILED);
+        assertThat(request.getStatus()).isEqualTo(SupportRequestStatus.CREATED);
     }
 
     private static final class MutableClock extends Clock {

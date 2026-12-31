@@ -5,5 +5,7 @@ public enum SupportRequestStatus {
     NOTIFIED,
     NOTIFICATION_FAILED,
     ACCEPTED,
-    DECLINED
+    DECLINED,
+    CANCELLED,
+    EXPIRED
 }

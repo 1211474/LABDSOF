@@ -4,5 +4,6 @@ public enum OutboxStatus {
     PENDING,
     PROCESSING,
     SENT,
-    PERMANENTLY_FAILED
+    PERMANENTLY_FAILED,
+    CANCELLED
 }

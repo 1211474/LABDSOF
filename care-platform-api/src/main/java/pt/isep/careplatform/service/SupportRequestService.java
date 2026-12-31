@@ -8,13 +8,17 @@ import pt.isep.careplatform.dto.SupportRequestRequest;
 import pt.isep.careplatform.dto.SupportRequestResponse;
 import pt.isep.careplatform.entity.Caregiver;
 import pt.isep.careplatform.entity.EmergencyContact;
+import pt.isep.careplatform.entity.NotificationKind;
 import pt.isep.careplatform.entity.NotificationOutbox;
+import pt.isep.careplatform.entity.OutboxStatus;
 import pt.isep.careplatform.entity.SupportRequest;
+import pt.isep.careplatform.entity.SupportRequestStatus;
 import pt.isep.careplatform.repository.CaregiverRepository;
 import pt.isep.careplatform.repository.EmergencyContactRepository;
 import pt.isep.careplatform.repository.NotificationOutboxRepository;
 import pt.isep.careplatform.repository.SupportRequestRepository;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -93,8 +97,66 @@ public class SupportRequestService {
                 .toList();
     }
 
+    /**
+     * Cancels an OPEN (unaccepted) or ACCEPTED request owned by the caregiver (US50). Also enqueues
+     * a cancellation notification in the same transaction and suppresses any initial notification
+     * still waiting to be sent. Repeating a cancellation is idempotent.
+     */
+    @Transactional
+    public SupportRequestResponse cancel(String email, UUID id) {
+        SupportRequest request = supportRequestRepository.findWithLockById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Pedido de apoio não encontrado"));
+        if (!request.getCaregiver().getUser().getEmail().equalsIgnoreCase(email)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Pedido de apoio não encontrado");
+        }
+
+        if (request.getStatus() != SupportRequestStatus.CANCELLED) {
+            if (!request.isCancellable()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Este pedido já não pode ser cancelado.");
+            }
+
+            boolean hadAssignedVolunteer = request.getStatus() == SupportRequestStatus.ACCEPTED;
+            request.cancel();
+            suppressPendingRequestNotifications(id);
+            enqueueCancellationNotification(request, hadAssignedVolunteer, clock.instant());
+        }
+
+        return toResponse(request);
+    }
+
+    private void suppressPendingRequestNotifications(UUID requestId) {
+        for (NotificationOutbox outbox : outboxRepository.findBySupportRequest_IdAndKindAndStatus(
+                requestId, NotificationKind.REQUEST_CREATED, OutboxStatus.PENDING)) {
+            outbox.markCancelled();
+        }
+    }
+
+    private void enqueueCancellationNotification(SupportRequest request, boolean hadAssignedVolunteer, Instant now) {
+        if (outboxRepository.existsBySupportRequest_IdAndKind(request.getId(), NotificationKind.REQUEST_CANCELLED)) {
+            return;
+        }
+
+        UUID deliveryKey = UUID.nameUUIDFromBytes(
+                ("support-request-cancelled:" + request.getId()).getBytes(StandardCharsets.UTF_8));
+        String message = hadAssignedVolunteer
+                ? "Pedido de apoio cancelado: %s em %s, para %s. O pedido que aceitou foi cancelado; não é necessário comparecer."
+                        .formatted(request.getTaskCategory(), request.getCoarseLocation(), request.getNeededAt())
+                : "Pedido de apoio cancelado: %s em %s, para %s. O pedido já não é necessário."
+                        .formatted(request.getTaskCategory(), request.getCoarseLocation(), request.getNeededAt());
+
+        outboxRepository.save(new NotificationOutbox(
+                request,
+                deliveryKey,
+                request.getRecipientContact().getPhoneNumber(),
+                message,
+                now,
+                NotificationKind.REQUEST_CANCELLED
+        ));
+    }
+
     private SupportRequestResponse toResponse(SupportRequest request) {
-        NotificationOutbox outbox = outboxRepository.findBySupportRequest_Id(request.getId())
+        NotificationOutbox outbox = outboxRepository.findBySupportRequest_IdAndKind(
+                        request.getId(), NotificationKind.REQUEST_CREATED)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Notificação do pedido não encontrada"));
         return SupportRequestResponse.from(request, outbox);
     }

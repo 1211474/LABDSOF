@@ -14,6 +14,7 @@ import pt.isep.careplatform.repository.SupportRequestRepository;
 import pt.isep.careplatform.repository.UserRepository;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -41,11 +42,23 @@ public class SupportRequestAnswerService {
     @Transactional(readOnly = true)
     public List<AssignedSupportRequestResponse> getAssigned(String email) {
         User member = supportMember(email);
+        Instant now = clock.instant();
         return supportRequestRepository
                 .findByRecipientContact_EmailIgnoreCaseOrderByCreatedAtDesc(member.getEmail())
                 .stream()
+                .filter(request -> isVisibleInInbox(request, now))
                 .map(AssignedSupportRequestResponse::from)
                 .toList();
+    }
+
+    private boolean isVisibleInInbox(SupportRequest request, Instant now) {
+        if (request.getStatus() == SupportRequestStatus.CANCELLED
+                || request.getStatus() == SupportRequestStatus.EXPIRED) {
+            return false;
+        }
+        // Unaccepted requests whose moment has already passed are no longer actionable, even
+        // before the expiry job runs (US50).
+        return !request.isOpen() || request.getNeededAt().isAfter(now);
     }
 
     @Transactional
@@ -55,6 +68,16 @@ public class SupportRequestAnswerService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Pedido de apoio não encontrado"));
         if (!member.getEmail().equalsIgnoreCase(request.getRecipientContact().getEmail())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Este pedido não lhe foi atribuído");
+        }
+
+        if (request.getStatus() == SupportRequestStatus.CANCELLED) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "Este pedido foi cancelado pelo cuidador e já não pode ser respondido.");
+        }
+        if (request.getStatus() == SupportRequestStatus.EXPIRED
+                || (request.isOpen() && !request.getNeededAt().isAfter(clock.instant()))) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "Este pedido expirou e já não pode ser respondido.");
         }
 
         SupportRequestStatus newStatus = switch (answer) {

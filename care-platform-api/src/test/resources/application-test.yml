@@ -20,6 +20,9 @@ care-platform:
     poll-ms: 5000
     max-attempts: 3
     backoff-ms: 1000
+  requests:
+    expiry-worker-enabled: false
+    expiry-poll-ms: 60000
   external-data:
     enabled: false
     base-url: https://dados.gov.pt
