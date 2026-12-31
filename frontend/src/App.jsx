@@ -2066,6 +2066,8 @@ function AssistedProfileSetup({ accountEmail, profile, profileStatus, onProfileC
 export default function App() {
   const [authUser, setAuthUser] = useState(null)
   const [activeView, setActiveView] = useState(() => viewFromHash(window.location.hash))
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuButtonRef = useRef(null)
   const [largeText, setLargeText] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -2152,7 +2154,10 @@ export default function App() {
   }, [largeText])
 
   useEffect(() => {
-    const handleHashChange = () => setActiveView(viewFromHash(window.location.hash))
+    const handleHashChange = () => {
+      setActiveView(viewFromHash(window.location.hash))
+      setMenuOpen(false)
+    }
     window.addEventListener('hashchange', handleHashChange)
     if (!window.location.hash) {
       window.location.hash = TOOL_ROUTES.services
@@ -2987,11 +2992,29 @@ export default function App() {
         ) : null}
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+          <button
+            ref={menuButtonRef}
+            type="button"
+            className="inline-flex min-h-12 min-w-12 items-center justify-center gap-2 rounded-xl border-2 border-emerald-950 bg-white px-4 py-2 font-bold text-emerald-950 hover:bg-emerald-50 md:hidden"
+            aria-controls="main-navigation"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            <svg aria-hidden="true" focusable="false" className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d={menuOpen ? 'M5 5l14 14M19 5 5 19' : 'M3 6h18M3 12h18M3 18h18'} />
+            </svg>
+            {menuOpen ? 'Fechar menu' : 'Menu'}
+          </button>
           <nav
+            id="main-navigation"
             aria-label="Áreas da plataforma"
-            className={`flex flex-wrap gap-2 ${
-              authUser?.role === 'CAREGIVER' ? 'min-[360px]:max-sm:grid min-[360px]:max-sm:w-full min-[360px]:max-sm:grid-cols-2' : ''
-            }`}
+            className={`${menuOpen ? 'flex' : 'hidden'} w-full flex-col gap-2 md:flex md:w-auto md:flex-row md:flex-wrap`}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && menuOpen) {
+                setMenuOpen(false)
+                menuButtonRef.current?.focus()
+              }
+            }}
           >
             {[
               { id: 'dashboard', label: 'Acesso rápido', icon: 'dashboard', visible: authUser?.role === 'CAREGIVER' },
@@ -3013,6 +3036,10 @@ export default function App() {
                     : 'border-slate-300 bg-white text-slate-900 hover:bg-emerald-50'
                 }`}
                 href={`#${TOOL_ROUTES[item.id]}`}
+                onClick={() => {
+                  if (menuOpen) menuButtonRef.current?.focus()
+                  setMenuOpen(false)
+                }}
               >
                 <NavigationIcon name={item.icon} />
                 {item.label}
@@ -3831,7 +3858,7 @@ export default function App() {
                 Indique uma tarefa prática, uma zona aproximada e quando precisa de ajuda.
                 Não inclua diagnósticos, informação clínica ou uma morada.
               </p>
-              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <label>
                   <span className="block font-semibold">O que é necessário?</span>
                   <select
