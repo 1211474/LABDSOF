@@ -1244,6 +1244,30 @@ When they submit a report,
 Then the backend must reject the operation as unauthorized.
 ```
 
+### US29: Show community reports separate from Official
+
+> Proposed with the implementation, as the story had no acceptance criteria. To be confirmed by the team.
+
+```gherkin
+Given a service with provider information and community reports,
+When it is shown in the search results or the service details,
+Then the two must appear in separate sections, each with its own title,
+And the reports must be marked "Não oficial" in text, not only by colour.
+
+Given any service in the search results or the service details,
+When its status is shown,
+Then a label next to it must say whether it is official or from an unverified source,
+And community reports must never change that status or label.
+
+Given a service of an unverified organisation,
+When it is displayed,
+Then it must not be described as official or as a community report.
+
+Given an answer from the assistant that lists services,
+When it is displayed,
+Then it must say that it uses only verified providers' information and where to find community reports.
+```
+
 ### US26: Grant a family member access to a care profile
 
 > Proposed with the implementation, as the story had no acceptance criteria. To be confirmed by the team.

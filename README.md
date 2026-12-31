@@ -196,6 +196,12 @@ curl -X POST "http://localhost:8080/api/v1/services/$SERVICE_ID/community-report
 | --- | --- | --- |
 | `COMMUNITY_REPORT_VALIDITY` | `24h` | How long a report is shown (e.g. `12h`, `2d`). |
 
+### Official information and community reports (US29)
+
+The search results and service details show provider information and caregiver reports in separate,
+titled sections. Reports are marked "Não oficial". The label next to the status says "Estado Oficial"
+for verified organisations and "Fonte não verificada" for the others.
+
 ## Plain-language service navigation (US06)
 
 The Support Assistant Service accepts a caregiver's question in plain language and translates it

@@ -330,14 +330,47 @@ function ExpiredWarning({ service }) {
   )
 }
 
-/** Warnings from other caregivers (US28), kept visibly apart from the official status. */
-function CommunityReports({ service }) {
+/** Says whether the status comes from a verified provider. Never describes caregiver reports (US29). */
+function SourceBadge({ verified }) {
+  return (
+    <span
+      className={`inline-block rounded-lg border-2 px-3 py-1 text-sm font-bold ${
+        verified
+          ? 'border-emerald-700 bg-emerald-50 text-emerald-950'
+          : 'border-amber-700 bg-amber-50 text-amber-950'
+      }`}
+    >
+      {verified ? 'Estado Oficial' : 'Fonte não verificada'}
+    </span>
+  )
+}
+
+function ProviderInformation({ service, heading: Heading, children }) {
+  const title = service.verified ? 'Informação oficial do prestador' : 'Informação de fonte não verificada'
+
+  return (
+    <section className="mt-4" aria-label={`${title}: ${service.name}`}>
+      <Heading className="text-lg font-bold">{title}</Heading>
+      {children}
+    </section>
+  )
+}
+
+/** Warnings from other caregivers (US28), in their own section so they never read as official (US29). */
+function CommunityReports({ service, heading: Heading }) {
   if (!service.communityReports?.length) return null
 
   return (
-    <div className="mt-4 rounded-xl border-2 border-dashed border-violet-800 bg-violet-50 p-4 text-violet-950" data-testid="community-reports">
-      <p className="font-bold">Avisos de outros cuidadores (não oficiais)</p>
-      <ul className="mt-1 list-disc space-y-1 pl-5">
+    <section
+      className="mt-4 rounded-xl border-2 border-dashed border-violet-800 bg-violet-50 p-4 text-violet-950"
+      aria-label={`Avisos de outros cuidadores: ${service.name}`}
+      data-testid="community-reports"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Heading className="text-lg font-bold">Avisos de outros cuidadores</Heading>
+        <span className="rounded-lg border-2 border-violet-800 bg-white px-3 py-1 text-sm font-bold">Não oficial</span>
+      </div>
+      <ul className="mt-2 list-disc space-y-1 pl-5">
         {service.communityReports.map(({ category, count, lastReportedAt }) => (
           <li key={category}>
             {COMMUNITY_REPORT_LABELS[category] ?? category}: {count === 1 ? '1 cuidador' : `${count} cuidadores`},
@@ -345,8 +378,8 @@ function CommunityReports({ service }) {
           </li>
         ))}
       </ul>
-      <p className="mt-1">Estes avisos não foram verificados. Ligue para confirmar.</p>
-    </div>
+      <p className="mt-2">Estes avisos não foram verificados nem alteram o estado indicado acima. Ligue para confirmar.</p>
+    </section>
   )
 }
 
@@ -490,7 +523,9 @@ function publicOrganisationFields(organisation) {
     organisationEmail: organisation.verified ? organisation.officialEmail : null,
     organisationPhone: organisation.verified ? organisation.officialPhone : null,
     organisationWebsite: organisation.verified ? organisation.website : null,
-    organisationCoarseLocation: organisation.verified ? organisation.coarseLocation : null
+    organisationCoarseLocation: organisation.verified ? organisation.coarseLocation : null,
+    // As in the API, a notice is only official while the organisation is verified.
+    ...(organisation.verified ? {} : { officialNotice: null })
   }
 }
 
@@ -4063,6 +4098,12 @@ export default function App() {
               </p>
             ) : null}
             {assistantResult.services?.length ? (
+              <p className="mt-3">
+                O assistente usa apenas informação de prestadores verificados. Para ver avisos de outros cuidadores,
+                procure o serviço em «Encontrar serviços».
+              </p>
+            ) : null}
+            {assistantResult.services?.length ? (
               <ul className="mt-3 space-y-2">
                 {assistantResult.services.map((service) => (
                   <li key={service.id} className="rounded-lg border border-slate-300 bg-white p-3">
@@ -4347,52 +4388,48 @@ export default function App() {
                     {TYPE_LABELS[serviceDetail.type] ?? serviceDetail.type} · {serviceDetail.coarseLocation}
                   </p>
                 </div>
-                <StatusBadge service={serviceDetail} />
+                <div className="flex flex-col items-start gap-2 sm:items-end">
+                  <StatusBadge service={serviceDetail} />
+                  <SourceBadge verified={serviceDetail.verified} />
+                </div>
               </div>
 
               <ExpiredWarning service={serviceDetail} />
-              <CommunityReports service={serviceDetail} />
 
-              <dl className="mt-4 grid gap-2 sm:grid-cols-2">
-                <div>
-                  <dt className="font-semibold">Horário</dt>
-                  <dd><OperatingHours service={serviceDetail} /></dd>
-                </div>
-                {serviceDetail.accessibilityTags?.length ? (
+              <ProviderInformation service={serviceDetail} heading="h3">
+                <dl className="mt-2 grid gap-2 sm:grid-cols-2">
                   <div>
-                    <dt className="font-semibold">Acessibilidade indicada</dt>
-                    <dd>{serviceDetail.accessibilityTags.map((tag) => ACCESSIBILITY_TAG_LABELS[tag] ?? tag).join(', ')}</dd>
+                    <dt className="font-semibold">Horário</dt>
+                    <dd><OperatingHours service={serviceDetail} /></dd>
                   </div>
-                ) : null}
-                {serviceDetail.officialNotice ? (
+                  {serviceDetail.accessibilityTags?.length ? (
+                    <div>
+                      <dt className="font-semibold">Acessibilidade indicada</dt>
+                      <dd>{serviceDetail.accessibilityTags.map((tag) => ACCESSIBILITY_TAG_LABELS[tag] ?? tag).join(', ')}</dd>
+                    </div>
+                  ) : null}
+                  {serviceDetail.officialNotice ? (
+                    <div>
+                      <dt className="font-semibold">Aviso oficial</dt>
+                      <dd>{serviceDetail.officialNotice}</dd>
+                    </div>
+                  ) : null}
                   <div>
-                    <dt className="font-semibold">Aviso oficial</dt>
-                    <dd>{serviceDetail.officialNotice}</dd>
+                    <dt className="font-semibold">Fonte da informação</dt>
+                    <dd data-testid="service-detail-source">{serviceDetail.source}</dd>
                   </div>
-                ) : null}
-                <div>
-                  <dt className="font-semibold">Fonte da informação</dt>
-                  <dd data-testid="service-detail-source">{serviceDetail.source}</dd>
-                </div>
-                <div>
-                  <dt className="font-semibold">Última atualização</dt>
-                  <dd data-testid="service-detail-last-updated">{formatDate(serviceDetail.lastUpdated)}</dd>
-                </div>
-              </dl>
+                  <div>
+                    <dt className="font-semibold">Última atualização</dt>
+                    <dd data-testid="service-detail-last-updated">{formatDate(serviceDetail.lastUpdated)}</dd>
+                  </div>
+                </dl>
 
-              <OrganisationPublicDetails service={serviceDetail} />
+                <OrganisationPublicDetails service={serviceDetail} />
+              </ProviderInformation>
+
+              <CommunityReports service={serviceDetail} heading="h3" />
 
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                <span
-                  className={`rounded-lg border-2 px-3 py-1 text-sm font-bold ${
-                    serviceDetail.verified
-                      ? 'border-emerald-700 bg-emerald-50 text-emerald-950'
-                      : 'border-amber-700 bg-amber-50 text-amber-950'
-                  }`}
-                >
-                  {serviceDetail.verified ? 'Estado Oficial' : 'Fonte comunitária (não verificada)'}
-                </span>
-
                 <a
                   className="inline-flex min-h-12 items-center justify-center rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900"
                   href={`tel:${serviceDetail.contactPhone}`}
@@ -4485,52 +4522,48 @@ export default function App() {
                       {TYPE_LABELS[service.type] ?? service.type} · {service.coarseLocation}
                     </p>
                   </div>
-                  <StatusBadge service={service} />
+                  <div className="flex flex-col items-start gap-2 sm:items-end">
+                    <StatusBadge service={service} />
+                    <SourceBadge verified={service.verified} />
+                  </div>
                 </div>
 
                 <ExpiredWarning service={service} />
-                <CommunityReports service={service} />
 
-                <dl className="mt-4 grid gap-2 sm:grid-cols-2">
-                  <div>
-                    <dt className="font-semibold">Horário</dt>
-                    <dd><OperatingHours service={service} /></dd>
-                  </div>
-                  {service.accessibilityTags?.length ? (
+                <ProviderInformation service={service} heading="h4">
+                  <dl className="mt-2 grid gap-2 sm:grid-cols-2">
                     <div>
-                      <dt className="font-semibold">Acessibilidade indicada</dt>
-                      <dd>{service.accessibilityTags.map((tag) => ACCESSIBILITY_TAG_LABELS[tag] ?? tag).join(', ')}</dd>
+                      <dt className="font-semibold">Horário</dt>
+                      <dd><OperatingHours service={service} /></dd>
                     </div>
-                  ) : null}
-                  {service.officialNotice ? (
+                    {service.accessibilityTags?.length ? (
+                      <div>
+                        <dt className="font-semibold">Acessibilidade indicada</dt>
+                        <dd>{service.accessibilityTags.map((tag) => ACCESSIBILITY_TAG_LABELS[tag] ?? tag).join(', ')}</dd>
+                      </div>
+                    ) : null}
+                    {service.officialNotice ? (
+                      <div>
+                        <dt className="font-semibold">Aviso oficial</dt>
+                        <dd>{service.officialNotice}</dd>
+                      </div>
+                    ) : null}
                     <div>
-                      <dt className="font-semibold">Aviso oficial</dt>
-                      <dd>{service.officialNotice}</dd>
+                      <dt className="font-semibold">Última atualização</dt>
+                      <dd>{formatDate(service.lastUpdated)}</dd>
                     </div>
-                  ) : null}
-                  <div>
-                    <dt className="font-semibold">Última atualização</dt>
-                    <dd>{formatDate(service.lastUpdated)}</dd>
-                  </div>
-                  <div>
-                    <dt className="font-semibold">Fonte</dt>
-                    <dd>{service.source ?? 'Diretório de serviços da plataforma'}</dd>
-                  </div>
-                </dl>
+                    <div>
+                      <dt className="font-semibold">Fonte</dt>
+                      <dd>{service.source ?? 'Diretório de serviços da plataforma'}</dd>
+                    </div>
+                  </dl>
 
-                <OrganisationPublicDetails service={service} />
+                  <OrganisationPublicDetails service={service} />
+                </ProviderInformation>
+
+                <CommunityReports service={service} heading="h4" />
 
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                  <span
-                    className={`rounded-lg border-2 px-3 py-1 text-sm font-bold ${
-                      service.verified
-                        ? 'border-emerald-700 bg-emerald-50 text-emerald-950'
-                        : 'border-amber-700 bg-amber-50 text-amber-950'
-                    }`}
-                  >
-                    {service.verified ? 'Estado Oficial' : 'Fonte comunitária (não verificada)'}
-                  </span>
-
                   <button
                     className="inline-flex min-h-12 items-center justify-center rounded-xl border-2 border-sky-800 px-6 py-3 text-lg font-bold text-sky-900 hover:bg-sky-50"
                     type="button"
