@@ -6,13 +6,16 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import pt.isep.careplatform.dto.SupportRequestRequest;
 import pt.isep.careplatform.dto.SupportRequestResponse;
+import pt.isep.careplatform.dto.VolunteerSupportRequestRequest;
 import pt.isep.careplatform.entity.Caregiver;
 import pt.isep.careplatform.entity.EmergencyContact;
 import pt.isep.careplatform.entity.NotificationKind;
 import pt.isep.careplatform.entity.NotificationOutbox;
 import pt.isep.careplatform.entity.OutboxStatus;
 import pt.isep.careplatform.entity.SupportRequest;
+import pt.isep.careplatform.entity.SupportRequestAudience;
 import pt.isep.careplatform.entity.SupportRequestStatus;
+import pt.isep.careplatform.entity.SupportTaskCategory;
 import pt.isep.careplatform.repository.CaregiverRepository;
 import pt.isep.careplatform.repository.EmergencyContactRepository;
 import pt.isep.careplatform.repository.NotificationOutboxRepository;
@@ -26,6 +29,9 @@ import java.util.UUID;
 
 @Service
 public class SupportRequestService {
+
+    private static final int MAX_OPEN_VOLUNTEER_REQUESTS = 3;
+    private static final int MAX_NOTE_LENGTH = 200;
 
     private final CaregiverRepository caregiverRepository;
     private final EmergencyContactRepository emergencyContactRepository;
@@ -77,6 +83,54 @@ public class SupportRequestService {
         return SupportRequestResponse.from(savedRequest, outbox);
     }
 
+    /**
+     * Opens a request to the volunteers of a district (US46). It writes no outbox row: telling
+     * volunteers about it is a separate story (US47).
+     */
+    @Transactional
+    public SupportRequestResponse createForVolunteers(String email, VolunteerSupportRequestRequest request) {
+        UUID caregiverId = caregiverRepository.findByUser_EmailIgnoreCase(email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Perfil de cuidador não encontrado"))
+                .getId();
+
+        Instant now = clock.instant();
+        if (!request.neededAt().isAfter(now)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A data e hora têm de ser no futuro.");
+        }
+        String note = normalizeNote(request.note());
+
+        // The lock is held until commit, so simultaneous creations are counted one after the other.
+        Caregiver caregiver = caregiverRepository.findWithLockById(caregiverId).orElseThrow();
+        long open = supportRequestRepository.countByCaregiver_IdAndAudienceAndStatusAndNeededAtAfter(
+                caregiverId, SupportRequestAudience.VOLUNTEERS, SupportRequestStatus.OPEN, now);
+        if (open >= MAX_OPEN_VOLUNTEER_REQUESTS) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Já tem 3 pedidos a voluntários em aberto. Cancele um ou aguarde que expire.");
+        }
+
+        SupportRequest saved = supportRequestRepository.save(SupportRequest.forVolunteers(
+                caregiver,
+                SupportTaskCategory.valueOf(request.supportType().name()),
+                request.district(),
+                request.neededAt(),
+                note,
+                now
+        ));
+        return SupportRequestResponse.from(saved, null);
+    }
+
+    private String normalizeNote(String note) {
+        if (note == null || note.isBlank()) {
+            return null;
+        }
+        String trimmed = note.strip();
+        if (trimmed.length() > MAX_NOTE_LENGTH) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "A nota não pode ter mais de 200 caracteres.");
+        }
+        return trimmed;
+    }
+
     @Transactional(readOnly = true)
     public SupportRequestResponse get(String email, UUID id) {
         SupportRequest request = supportRequestRepository
@@ -98,8 +152,8 @@ public class SupportRequestService {
     }
 
     /**
-     * Cancels an OPEN (unaccepted) or ACCEPTED request owned by the caregiver (US50). Also enqueues
-     * a cancellation notification in the same transaction and suppresses any initial notification
+     * Cancels an OPEN (unaccepted) or ACCEPTED request owned by the caregiver (US50). If it has a
+     * recipient contact, also enqueues a cancellation notification in the same transaction and suppresses any initial notification
      * still waiting to be sent. Repeating a cancellation is idempotent.
      */
     @Transactional
@@ -132,7 +186,9 @@ public class SupportRequestService {
     }
 
     private void enqueueCancellationNotification(SupportRequest request, boolean hadAssignedVolunteer, Instant now) {
-        if (outboxRepository.existsBySupportRequest_IdAndKind(request.getId(), NotificationKind.REQUEST_CANCELLED)) {
+        // Nobody to tell: a volunteer request (US46), or one whose contact was removed.
+        if (request.getRecipientContact() == null
+                || outboxRepository.existsBySupportRequest_IdAndKind(request.getId(), NotificationKind.REQUEST_CANCELLED)) {
             return;
         }
 
@@ -157,7 +213,7 @@ public class SupportRequestService {
     private SupportRequestResponse toResponse(SupportRequest request) {
         NotificationOutbox outbox = outboxRepository.findBySupportRequest_IdAndKind(
                         request.getId(), NotificationKind.REQUEST_CREATED)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Notificação do pedido não encontrada"));
+                .orElse(null);
         return SupportRequestResponse.from(request, outbox);
     }
 

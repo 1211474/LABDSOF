@@ -789,7 +789,7 @@ We built a story map to create a clear, prioritised product backlog. It shows ho
 | E6 | Service information | Provider verification and updates, information validity, external data source |
 | E7 | Inclusive, privacy-first design | Accessible mobile-first UI, data minimisation |
 | E8 | Quality and operations | Automated tests, CI/CD, logging, health checks, metrics, failure handling |
-| E9 | Volunteer network | Volunteer registration, support preferences and vetting; cancelling and automatically expiring support requests |
+| E9 | Volunteer network | Volunteer registration, support preferences and vetting; requesting support from volunteers; cancelling and automatically expiring support requests |
 
 # Product Backlog
 Stories are estimated with standard Fibonacci story points (1, 2, 3, 5, 8, 13) and must meet the project's Definition of Ready (DoR). Estimates are the first team proposal and should be confirmed in planning.
@@ -861,10 +861,11 @@ Stories are estimated with standard Fibonacci story points (1, 2, 3, 5, 8, 13) a
 
 ## Additional backlog items (post-snapshot additions)
 
-Stories added after the original ClickUp backlog snapshot. They are not included in the original Release 1/2 point totals above; US50 builds on US12–US14 and US21–US22 and targets the same release as those request-lifecycle stories.
+Stories added after the original ClickUp backlog snapshot. They are not included in the original Release 1/2 point totals above; US46 builds on US45; US50 builds on US12–US14 and US21–US22 and targets the same release as those request-lifecycle stories.
 
 | ID | Epic | Title | User Story Description | Priority (MoSCoW) | Estimate (Pts) |
 | ---| ---| ---| ---| ---| --- |
+| US46 | E9 | Request support from volunteers | As a caregiver, I want to ask volunteers in my district for support when my usual network fails. | Must | 5 |
 | US50 | E9 | Cancel and expire requests | As a caregiver, I want to cancel a request I no longer need, and old requests to expire on their own. | Should | 3 |
 | US44 | E7 | Assistant and provider views on mobile | As a caregiver or provider, I want to use the assistant and the provider views on my phone. Extends US33. | Must | 2 |
 
@@ -880,7 +881,7 @@ Stories added after the original ClickUp backlog snapshot. They are not included
 | E6 Service information | US15, US16, US23, US24, US25, US32, US39, US40 |
 | E7 Inclusive, privacy-first design | US33, US34, US44 |
 | E8 Quality and operations | US35, US36, US37, US38 |
-| E9 Volunteer network | US45, US50 |
+| E9 Volunteer network | US45, US46, US50 |
 
 # Acceptance Criteria
 Acceptance criteria (Given / When / Then) for the Release 1 stories. Stories without criteria still have to be defined before they meet the DoR.
@@ -1166,9 +1167,30 @@ When it is displayed,
 Then it must not expose secrets or unnecessary sensitive user information.
 ```
 
+### US46: Request support from volunteers
+
+```gherkin
+Given an authenticated caregiver,
+When they create a volunteer request with district, support type, date and time and an optional short note,
+Then the request is in the OPEN state.
+
+Given the volunteer request form,
+Then it only accepts coarse need tags (no clinical fields, no document upload) and shows the visible notice "Em caso de emergência ligue 112".
+
+Given a caregiver already has 3 OPEN requests,
+When they try to create another,
+Then the API responds 409 and the UI explains the limit.
+```
+
+Additional invariants enforced by the implementation:
+- Only an authenticated caregiver can create one (`401` unauthenticated, `403` other roles). Missing or unknown values, a date and time that is not in the future, a note over 200 characters or any extra field give `400`.
+- The limit counts only the caregiver's own volunteer requests that are `OPEN` and not past due. Requests to contacts do not count. Concurrent creations are serialised by locking the caregiver row.
+- Volunteer requests have no recipient contact and write no notification outbox row; telling volunteers about them (US47), the volunteer inbox (US48) and accepting (US49) are separate stories. They never appear in, and cannot be answered through, the support member inbox.
+- Cancellation and expiry follow US50, without a cancellation notification.
+
 ### US50: Cancel and expire requests
 
-Acceptance criteria agreed for US50 (in the original story wording, "OPEN" denotes a request that nobody has accepted yet — `CREATED`, `NOTIFIED` or `NOTIFICATION_FAILED` in the domain enum):
+Acceptance criteria agreed for US50 (in the original story wording, "OPEN" denotes a request that nobody has accepted yet — `CREATED`, `NOTIFIED`, `NOTIFICATION_FAILED` or, for volunteer requests (US46), `OPEN` in the domain enum):
 
 ```gherkin
 Given an OPEN or ACCEPTED request,
@@ -1393,6 +1415,10 @@ All REST endpoints operate over HTTPS (`/api/v1`) using JSON payloads. JWT beare
     ```[cite: 2]
     ```
     *   Response (`201 Created`): `{ "id": "request-uuid", "status": "PENDING" }`
+*   `POST /api/v1/support-requests/volunteers` _(Caregiver Role, US46)_
+    *   Payload: `{ "district": "PORTO", "supportType": "SHOPPING", "neededAt": "2026-12-01T10:00:00Z", "note": "optional, max. 200 characters" }`
+    *   Response (`201 Created`): `{ "id": "request-uuid", "audience": "VOLUNTEERS", "status": "OPEN", "district": "PORTO", ... }`
+    *   Errors: `400` invalid input, `401`/`403` not a caregiver, `409` already 3 open volunteer requests.
 *   `PATCH /api/v1/support-requests/{id}/status` _(Volunteer / Backup Role)_
     *   Payload: `{ "status": "ACCEPTED" }`
     *   Response (`200 OK`): `{ "id": "request-uuid", "status": "ACCEPTED" }`
@@ -2409,6 +2435,7 @@ Access control enforces role-based isolation at the API controller and service l
 | `POST /api/v1/caregivers/{id}/recipients` | no | yes (Own Profile) | no | no | yes |
 | `PATCH /api/v1/services/{id}/status` | no | no | yes (Own Org) | no | yes |
 | `POST /api/v1/support-requests` | no | yes | no | no | yes |
+| `POST /api/v1/support-requests/volunteers` | no | yes (Own Profile) | no | no | no |
 | `PATCH /api/v1/support-requests/{id}/status` | no | no | no | yes (Assigned) | yes |
 | `POST /api/v1/ai/navigate` | no | yes | yes | yes | yes |
 
