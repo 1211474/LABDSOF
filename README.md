@@ -213,6 +213,12 @@ AI credentials. If the Care Platform API is unavailable, the endpoint returns `5
 invalid response, or takes longer than eight seconds, the frontend shows an error and links to the
 standard search; it does not display a previous answer as a new result.
 
+## Assistant and provider views on mobile (US44)
+
+Below 768px wide, the assistant's question box and button stay fixed at the bottom of the screen while the assistant
+view is open, and a new answer is scrolled into view. Each service in an answer keeps its "Ligar agora" (call) button.
+The provider view fits the screen width without horizontal scrolling. From 768px up the layout is unchanged.
+
 ## Contact a service (US11)
 
 Each service result, including results from the assistant, provides a telephone link when a contact
