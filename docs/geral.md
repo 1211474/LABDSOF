@@ -861,11 +861,12 @@ Stories are estimated with standard Fibonacci story points (1, 2, 3, 5, 8, 13) a
 
 ## Additional backlog items (post-snapshot additions)
 
-Stories added after the original ClickUp backlog snapshot. They are not included in the original Release 1/2 point totals above; US46 builds on US45; US50 builds on US12–US14 and US21–US22 and targets the same release as those request-lifecycle stories.
+Stories added after the original ClickUp backlog snapshot. They are not included in the original Release 1/2 point totals above; US46 builds on US45; US48 builds on US46; US50 builds on US12–US14 and US21–US22 and targets the same release as those request-lifecycle stories.
 
 | ID | Epic | Title | User Story Description | Priority (MoSCoW) | Estimate (Pts) |
 | ---| ---| ---| ---| ---| --- |
 | US46 | E9 | Request support from volunteers | As a caregiver, I want to ask volunteers in my district for support when my usual network fails. | Must | 5 |
+| US48 | E9 | Volunteer request inbox | As a volunteer, I want to see the support requests sent to me. | Should | 3 |
 | US50 | E9 | Cancel and expire requests | As a caregiver, I want to cancel a request I no longer need, and old requests to expire on their own. | Should | 3 |
 
 ## Summary by epic
@@ -880,7 +881,7 @@ Stories added after the original ClickUp backlog snapshot. They are not included
 | E6 Service information | US15, US16, US23, US24, US25, US32, US39, US40 |
 | E7 Inclusive, privacy-first design | US33, US34 |
 | E8 Quality and operations | US35, US36, US37, US38 |
-| E9 Volunteer network | US45, US46, US50 |
+| E9 Volunteer network | US45, US46, US48, US50 |
 
 # Acceptance Criteria
 Acceptance criteria (Given / When / Then) for the Release 1 stories. Stories without criteria still have to be defined before they meet the DoR.
@@ -1186,6 +1187,23 @@ Additional invariants enforced by the implementation:
 - The limit counts only the caregiver's own volunteer requests that are `OPEN` and not past due. Requests to contacts do not count. Concurrent creations are serialised by locking the caregiver row.
 - Volunteer requests have no recipient contact and write no notification outbox row; telling volunteers about them (US47), the volunteer inbox (US48) and accepting (US49) are separate stories. They never appear in, and cannot be answered through, the support member inbox.
 - Cancellation and expiry follow US50, without a cancellation notification.
+
+### US48: Volunteer request inbox
+
+```gherkin
+Given a volunteer with notifications on,
+When they open the app,
+Then they see a counter of new requests and a list with support type, district and time, without the caregiver's name or address.
+
+Given a request was accepted by someone else, cancelled or expired,
+Then it is no longer shown as available.
+```
+
+Additional invariants enforced by the implementation:
+- `GET /api/v1/volunteers/me/inbox` is available only to authenticated `VOLUNTEER` users (`401` unauthenticated, `403` other roles). Per draft ADR-014 it lists requests only when the volunteer is eligible (`vettingStatus == APPROVED` and `notificationsEnabled == true`); a volunteer without a profile gets an empty inbox.
+- Only `OPEN` volunteer requests in the volunteer's district matching one of their support types with `neededAt` in the future are returned, ordered by soonest `neededAt`. Requests accepted, cancelled, expired or past due disappear immediately, even before the expiry job runs.
+- The response contains only `newRequests` and the list fields `id`, `supportType`, `district`, `districtLabel`, `neededAt` and `createdAt`; it never exposes the caregiver's name, email, contact, address or note.
+- On `#/voluntario` the volunteer sees the counter and the coarse list, which refreshes after saving profile preferences. Accepting a request is US49 and is not yet available.
 
 ### US50: Cancel and expire requests
 

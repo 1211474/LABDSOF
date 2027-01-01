@@ -2216,6 +2216,9 @@ describe('App', () => {
       if (url === '/api/v1/volunteers/me') {
         return Promise.resolve({ ok: false, status: 404, json: async () => ({}) })
       }
+      if (url === '/api/v1/volunteers/me/inbox') {
+        return Promise.resolve({ ok: true, json: async () => ({ newRequests: 0, requests: [] }) })
+      }
       if (url === '/api/v1/volunteers' && options.method === 'POST') {
         return Promise.resolve({ ok: true, status: 201, json: async () => savedProfile })
       }
@@ -2249,6 +2252,162 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: /guardar perfil de voluntário/i }))
 
     expect(await screen.findByText(/notificações estão desativadas/i)).toBeInTheDocument()
+  })
+
+  it('shows the volunteer inbox counter and coarse request list without caregiver details', async () => {
+    const volunteerProfile = {
+      id: 'vol-1',
+      district: 'PORTO',
+      districtLabel: 'Porto',
+      supportTypes: ['SHOPPING', 'TRANSPORT'],
+      notificationsEnabled: true,
+      vettingStatus: 'APPROVED',
+      eligibleForRequests: true
+    }
+    const inboxPayload = {
+      newRequests: 2,
+      requests: [
+        {
+          id: 'request-1',
+          supportType: 'SHOPPING',
+          district: 'PORTO',
+          districtLabel: 'Porto',
+          neededAt: '2027-12-05T10:00:00Z',
+          createdAt: '2027-12-01T09:00:00Z',
+          caregiverName: 'Ana Silva',
+          address: 'Rua Secreta 1'
+        },
+        {
+          id: 'request-2',
+          supportType: 'TRANSPORT',
+          district: 'LISBOA',
+          districtLabel: 'Lisboa',
+          neededAt: '2027-12-06T15:30:00Z',
+          createdAt: '2027-12-01T09:30:00Z'
+        }
+      ]
+    }
+
+    global.fetch = vi.fn((url) => {
+      if (url === '/api/v1/auth/login') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ token: 'vol-token', role: 'VOLUNTEER', permissions: ['MANAGE_VOLUNTEER_PROFILE'] })
+        })
+      }
+      if (url === '/api/v1/auth/me') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ id: 'user-vol', email: 'ines@example.com', role: 'VOLUNTEER', permissions: ['MANAGE_VOLUNTEER_PROFILE'] })
+        })
+      }
+      if (url === '/api/v1/volunteers/me') {
+        return Promise.resolve({ ok: true, json: async () => volunteerProfile })
+      }
+      if (url === '/api/v1/volunteers/me/inbox') {
+        return Promise.resolve({ ok: true, json: async () => inboxPayload })
+      }
+      return Promise.resolve({ ok: true, json: async () => services })
+    })
+
+    render(<App />)
+    await screen.findByText('Farmácia da Boavista')
+    await openLoginPage()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ines@example.com' } })
+    fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+
+    const inboxSection = await screen.findByRole('region', { name: 'Pedidos de apoio disponíveis' })
+    expect(await within(inboxSection).findByTestId('volunteer-inbox-counter'))
+      .toHaveTextContent('2 pedidos novos')
+    const items = within(inboxSection).getAllByRole('listitem')
+    expect(items).toHaveLength(2)
+    expect(items[0]).toHaveTextContent('Tipo de apoio: Compras')
+    expect(items[0]).toHaveTextContent('Distrito: Porto')
+    expect(items[1]).toHaveTextContent('Tipo de apoio: Transporte')
+    expect(items[1]).toHaveTextContent('Distrito: Lisboa')
+    const expectedDate = new Date('2027-12-05T10:00:00Z').toLocaleString('pt-PT', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    })
+    expect(items[0]).toHaveTextContent(expectedDate)
+    expect(inboxSection).not.toHaveTextContent('Ana Silva')
+    expect(inboxSection).not.toHaveTextContent('Rua Secreta')
+  })
+
+  it('reloads the volunteer inbox after preferences change', async () => {
+    const profileOff = {
+      id: 'vol-1',
+      district: 'PORTO',
+      supportTypes: ['SHOPPING'],
+      notificationsEnabled: false,
+      vettingStatus: 'APPROVED',
+      eligibleForRequests: false
+    }
+    const profileOn = { ...profileOff, notificationsEnabled: true, eligibleForRequests: true }
+    let inboxCalls = 0
+
+    global.fetch = vi.fn((url, options = {}) => {
+      if (url === '/api/v1/auth/login') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ token: 'vol-token', role: 'VOLUNTEER', permissions: ['MANAGE_VOLUNTEER_PROFILE'] })
+        })
+      }
+      if (url === '/api/v1/auth/me') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ id: 'user-vol', email: 'ines@example.com', role: 'VOLUNTEER', permissions: ['MANAGE_VOLUNTEER_PROFILE'] })
+        })
+      }
+      if (url === '/api/v1/volunteers/me') {
+        return Promise.resolve({ ok: true, json: async () => profileOff })
+      }
+      if (url === '/api/v1/volunteers/me/inbox') {
+        inboxCalls += 1
+        return Promise.resolve({
+          ok: true,
+          json: async () => (inboxCalls === 1
+            ? { newRequests: 0, requests: [] }
+            : {
+                newRequests: 1,
+                requests: [{
+                  id: 'request-1',
+                  supportType: 'SHOPPING',
+                  district: 'PORTO',
+                  districtLabel: 'Porto',
+                  neededAt: '2027-12-05T10:00:00Z'
+                }]
+              })
+        })
+      }
+      if (url === '/api/v1/volunteers/vol-1' && options.method === 'PATCH') {
+        return Promise.resolve({ ok: true, json: async () => profileOn })
+      }
+      return Promise.resolve({ ok: true, json: async () => services })
+    })
+
+    render(<App />)
+    await screen.findByText('Farmácia da Boavista')
+    await openLoginPage()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ines@example.com' } })
+    fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+
+    await screen.findByRole('heading', { name: 'Preferências de voluntariado' })
+    expect(await screen.findByTestId('volunteer-inbox-counter')).toHaveTextContent('0 pedidos novos')
+
+    fireEvent.click(screen.getByLabelText(/ativar notificações de voluntariado/i))
+    fireEvent.click(screen.getByRole('button', { name: /guardar perfil de voluntário/i }))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('volunteer-inbox-counter')).toHaveTextContent('1 pedido novo')
+    })
+    expect(await screen.findByText('Tipo de apoio: Compras')).toBeInTheDocument()
+    expect(inboxCalls).toBe(2)
   })
 
   describe('requesting support from volunteers', () => {

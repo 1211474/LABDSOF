@@ -530,7 +530,8 @@ When their usual network fails, a caregiver can ask the volunteers of a district
 - The request is listed, cancelled and expired like any other (US50). Responses for requests to contacts
   are unchanged; `audience`, `district` and `note` only appear on volunteer requests, whose
   `notification` is `null`.
-- **Not yet:** volunteers are not notified (US47), have no inbox (US48) and cannot accept (US49).
+- Available requests appear in the volunteer inbox (US48, on `#/voluntario`).
+- **Not yet:** volunteers are not notified (US47) and cannot accept (US49).
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/support-requests/volunteers \
@@ -541,6 +542,32 @@ curl -X POST http://localhost:8080/api/v1/support-requests/volunteers \
 
 Flyway migration `V25__volunteer_support_requests.sql` adds `support_requests.audience` (existing rows
 are `CONTACT`), `district` and `note`.
+
+## Volunteer request inbox (US48)
+
+Volunteers open their default `#/voluntario` view to see how many new requests are available and the
+list of requests they can help with:
+
+- `GET /api/v1/volunteers/me/inbox` — `VOLUNTEER` role only (`401` unauthenticated, `403` other roles).
+  It returns `{ "newRequests": n, "requests": [...] }` where each request has only `id`,
+  `supportType`, `district`, `districtLabel`, `neededAt` and `createdAt`. The caregiver's name,
+  contact, address and note are never included. Requests are ordered by the soonest `neededAt`.
+- Only `OPEN` volunteer requests in the volunteer's district whose support type matches one of the
+  profile's support types and whose `neededAt` is still in the future are listed. A request accepted by
+  someone else, cancelled, expired or past due is no longer shown.
+- Per draft **ADR-014**, the inbox is empty unless the volunteer is eligible for requests
+  (`vettingStatus == APPROVED` and `notificationsEnabled == true`). A volunteer without a profile also
+  gets an empty inbox (`200`). Saving the profile refreshes the inbox in the UI.
+- The list has no caregiver identity or exact address and no document upload; request fields are
+  coarse tags only.
+
+```bash
+curl http://localhost:8080/api/v1/volunteers/me/inbox \
+  -H "Authorization: Bearer <volunteer-token>"
+```
+
+No new database migration is needed: the inbox query uses the existing `support_requests` columns
+from US46.
 
 ## Support-request notifications (US14)
 
