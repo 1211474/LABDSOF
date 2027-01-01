@@ -866,6 +866,7 @@ Stories added after the original ClickUp backlog snapshot. They are not included
 | ID | Epic | Title | User Story Description | Priority (MoSCoW) | Estimate (Pts) |
 | ---| ---| ---| ---| ---| --- |
 | US50 | E9 | Cancel and expire requests | As a caregiver, I want to cancel a request I no longer need, and old requests to expire on their own. | Should | 3 |
+| US43 | E7 | Forms and dashboard on mobile | As a caregiver, I want to fill in forms and use the dashboard on my phone. Extends US33. | Must | 3 |
 | US44 | E7 | Assistant and provider views on mobile | As a caregiver or provider, I want to use the assistant and the provider views on my phone. Extends US33. | Must | 2 |
 
 ## Summary by epic
@@ -878,7 +879,7 @@ Stories added after the original ClickUp backlog snapshot. They are not included
 | E4 Check and confirm | US10, US11, US20, US28, US29 |
 | E5 Support network | US12, US13, US14, US21, US22, US30, US31 |
 | E6 Service information | US15, US16, US23, US24, US25, US32, US39, US40 |
-| E7 Inclusive, privacy-first design | US33, US34, US44 |
+| E7 Inclusive, privacy-first design | US33, US34, US43, US44 |
 | E8 Quality and operations | US35, US36, US37, US38 |
 | E9 Volunteer network | US45, US50 |
 
@@ -1267,6 +1268,21 @@ Then the backend must reject the operation as unauthorized.
 Given a caregiver revokes a family member's access,
 When that person makes the next request for the profile,
 Then the backend must reject it.
+```
+
+### US43: Forms and dashboard on mobile
+
+Covers login, care profile, emergency contacts, support request and the quick-access dashboard. "Mobile" means viewports
+narrower than 768px; from 768px up the desktop layout is unchanged.
+
+```gherkin
+Given a mobile screen,
+When the user fills in a form,
+Then fields take the full width, labels sit above the fields,
+And the on-screen keyboard does not hide the submit button.
+
+Given the quick-access dashboard on a mobile screen,
+Then the 1-click search shortcuts are shown in a 1- or 2-column grid.
 ```
 
 ### US44: Assistant and provider views on mobile

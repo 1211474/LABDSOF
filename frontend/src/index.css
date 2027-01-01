@@ -27,3 +27,12 @@
     }
   }
 }
+
+/* Leaves room for the pinned submit button when the browser scrolls a field into view (US43). */
+@layer components {
+  @media (width < 48rem) {
+    form:has(.submit-bar) :is(input, select, textarea) {
+      scroll-margin-block: 2.5rem 7rem;
+    }
+  }
+}
