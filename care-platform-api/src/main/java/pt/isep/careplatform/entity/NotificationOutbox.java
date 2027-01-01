@@ -27,9 +27,20 @@ public class NotificationOutbox {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "support_request_id", nullable = false)
+    /** Set for support-request notifications; null for service-closure alerts (US32). */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "support_request_id")
     private SupportRequest supportRequest;
+
+    /** Set for service-closure alerts; null for support-request notifications. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "service_id")
+    private SupportService service;
+
+    /** Set for service-closure alerts; null for support-request notifications. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "caregiver_id")
+    private Caregiver caregiver;
 
     @Column(name = "delivery_key", nullable = false, unique = true)
     private UUID deliveryKey;
@@ -89,7 +100,28 @@ public class NotificationOutbox {
             Instant createdAt,
             NotificationKind kind
     ) {
+        this(supportRequest, null, null, deliveryKey, destination, message, createdAt, kind);
+    }
+
+    private NotificationOutbox(
+            SupportRequest supportRequest,
+            SupportService service,
+            Caregiver caregiver,
+            UUID deliveryKey,
+            String destination,
+            String message,
+            Instant createdAt,
+            NotificationKind kind
+    ) {
+        if ((supportRequest == null) == (service == null)) {
+            throw new IllegalArgumentException("An outbox row belongs to a support request or a service");
+        }
+        if (service != null && caregiver == null) {
+            throw new IllegalArgumentException("A service-closure notification requires a caregiver");
+        }
         this.supportRequest = supportRequest;
+        this.service = service;
+        this.caregiver = caregiver;
         this.deliveryKey = deliveryKey;
         this.destination = destination;
         this.message = message;
@@ -100,12 +132,34 @@ public class NotificationOutbox {
         this.kind = kind;
     }
 
+    /** Alerts a caregiver that a service they rely on has closed (US32). */
+    public static NotificationOutbox serviceClosure(
+            SupportService service,
+            Caregiver caregiver,
+            UUID deliveryKey,
+            String destination,
+            String message,
+            Instant createdAt
+    ) {
+        return new NotificationOutbox(
+                null, service, caregiver, deliveryKey, destination, message, createdAt,
+                NotificationKind.SERVICE_CLOSURE);
+    }
+
     public UUID getId() {
         return id;
     }
 
     public SupportRequest getSupportRequest() {
         return supportRequest;
+    }
+
+    public SupportService getService() {
+        return service;
+    }
+
+    public Caregiver getCaregiver() {
+        return caregiver;
     }
 
     public UUID getDeliveryKey() {

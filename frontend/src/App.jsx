@@ -14,7 +14,9 @@ import {
   fetchAdminOrganisations,
   fetchAdminProviders,
   fetchAssignedSupportRequests,
+  fetchClosureNotifications,
   fetchCurrentUser,
+  fetchReliedServices,
   fetchServiceAudit,
   fetchServiceDetails,
   fetchSupportRequest,
@@ -25,6 +27,8 @@ import {
   fetchSupportRequests,
   grantProfileAccess,
   login,
+  relyOnService,
+  unrelyOnService,
   removeCareRecipient,
   removeEmergencyContact,
   revokeProfileAccess,
@@ -2105,6 +2109,15 @@ export default function App() {
   const [cancellingSupportRequestId, setCancellingSupportRequestId] = useState(null)
   const [supportRequestCancelError, setSupportRequestCancelError] = useState('')
   const [supportRequestCancelMessage, setSupportRequestCancelMessage] = useState('')
+  const [reliedServices, setReliedServices] = useState([])
+  const [reliedServicesStatus, setReliedServicesStatus] = useState('loading')
+  const [reliedServicesError, setReliedServicesError] = useState('')
+  const [followedServiceActionId, setFollowedServiceActionId] = useState(null)
+  const [followedServiceMessage, setFollowedServiceMessage] = useState('')
+  const [followedServiceError, setFollowedServiceError] = useState('')
+  const [closureNotifications, setClosureNotifications] = useState([])
+  const [closureNotificationsStatus, setClosureNotificationsStatus] = useState('loading')
+  const [closureNotificationsError, setClosureNotificationsError] = useState('')
   const [services, setServices] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -2167,6 +2180,8 @@ export default function App() {
   useEffect(() => {
     if (authUser?.role !== 'CAREGIVER' || activeView !== 'dashboard') return
     void loadSupportRequests()
+    void loadReliedServices()
+    void loadClosureNotifications()
   }, [activeView, authUser?.role])
 
   function navigateToView(view) {
@@ -2223,6 +2238,8 @@ export default function App() {
         if (user.role === 'CAREGIVER') {
           void loadCareProfile()
           void loadSupportRequests()
+          void loadReliedServices()
+          void loadClosureNotifications()
         }
       })
       .catch(() => {
@@ -2326,6 +2343,89 @@ export default function App() {
     }
   }
 
+  function isFollowedService(item) {
+    return Boolean(item) && typeof item.serviceId === 'string' && typeof item.reliedSince === 'string'
+  }
+
+  function isClosureNotification(item) {
+    return Boolean(item) && typeof item.id === 'string' && typeof item.message === 'string'
+  }
+
+  async function loadReliedServices() {
+    setReliedServicesStatus('loading')
+    setReliedServicesError('')
+    try {
+      const list = await fetchReliedServices()
+      setReliedServices(Array.isArray(list) ? list.filter(isFollowedService) : [])
+      setReliedServicesStatus('ready')
+    } catch (requestError) {
+      setReliedServices([])
+      setReliedServicesStatus('error')
+      setReliedServicesError(requestError.message)
+    }
+  }
+
+  async function loadClosureNotifications() {
+    setClosureNotificationsStatus('loading')
+    setClosureNotificationsError('')
+    try {
+      const list = await fetchClosureNotifications()
+      setClosureNotifications(Array.isArray(list) ? list.filter(isClosureNotification) : [])
+      setClosureNotificationsStatus('ready')
+    } catch (requestError) {
+      setClosureNotifications([])
+      setClosureNotificationsStatus('error')
+      setClosureNotificationsError(requestError.message)
+    }
+  }
+
+  async function handleRelyOnService(serviceId) {
+    setFollowedServiceActionId(serviceId)
+    setFollowedServiceError('')
+    setFollowedServiceMessage('')
+    try {
+      const followed = await relyOnService(serviceId)
+      if (isFollowedService(followed)) {
+        setReliedServices((current) => [followed, ...current.filter((item) => item.serviceId !== followed.serviceId)])
+        setReliedServicesStatus('ready')
+      }
+      setFollowedServiceMessage('Vai ser avisado se este serviço fechar. Confirme sempre a disponibilidade por telefone.')
+    } catch (requestError) {
+      if (requestError.status === 401 || requestError.status === 403) {
+        setFollowedServiceError('A sua sessão não permite acompanhar serviços. Inicie sessão novamente como cuidador.')
+      } else {
+        setFollowedServiceError('Não foi possível acompanhar este serviço. Tente novamente.')
+      }
+    } finally {
+      setFollowedServiceActionId(null)
+    }
+  }
+
+  async function handleUnrelyOnService(serviceId) {
+    setFollowedServiceActionId(serviceId)
+    setFollowedServiceError('')
+    setFollowedServiceMessage('')
+    try {
+      await unrelyOnService(serviceId)
+      setReliedServices((current) => current.filter((item) => item.serviceId !== serviceId))
+      setFollowedServiceMessage('Deixou de acompanhar este serviço. Os alertas pendentes foram cancelados.')
+      void loadClosureNotifications()
+    } catch (requestError) {
+      if (requestError.status === 401 || requestError.status === 403) {
+        setFollowedServiceError('A sua sessão não permite alterar os serviços acompanhados.')
+      } else {
+        setFollowedServiceError('Não foi possível deixar de acompanhar este serviço. Tente novamente.')
+      }
+    } finally {
+      setFollowedServiceActionId(null)
+    }
+  }
+
+  function openServiceFromAlert(serviceId) {
+    navigateToView('services')
+    void handleViewDetails(serviceId)
+  }
+
   async function handleCancelSupportRequest(request) {
     const question = request.status === 'ACCEPTED'
       ? 'Cancelar este pedido já aceite? A pessoa voluntária será notificada do cancelamento.'
@@ -2390,6 +2490,8 @@ export default function App() {
       if (result.role === 'CAREGIVER') {
         void loadCareProfile()
         void loadSupportRequests()
+        void loadReliedServices()
+        void loadClosureNotifications()
       }
       setPassword('')
     } catch (requestError) {
@@ -2474,6 +2576,15 @@ export default function App() {
     setSupportRequests([])
     setSupportRequestsStatus('loading')
     setSupportRequestsError('')
+    setReliedServices([])
+    setReliedServicesStatus('loading')
+    setReliedServicesError('')
+    setFollowedServiceActionId(null)
+    setFollowedServiceMessage('')
+    setFollowedServiceError('')
+    setClosureNotifications([])
+    setClosureNotificationsStatus('loading')
+    setClosureNotificationsError('')
     // Shortcuts copy the caregiver's zone into the public search, so clear it too.
     setType('')
     setLocation('')
@@ -3120,6 +3231,161 @@ export default function App() {
             ))}
           </div>
         </section>
+        <section className="mb-8 rounded-2xl border-2 border-red-800 bg-red-50 p-5" aria-labelledby="dashboard-closure-alerts-title">
+          <h2 id="dashboard-closure-alerts-title" className="text-2xl font-bold">Alertas de fecho</h2>
+          {closureNotificationsError ? (
+            <div className="mt-3" role="alert">
+              <p className="font-semibold text-red-950">{closureNotificationsError}</p>
+              <button
+                className="mt-2 min-h-12 rounded-xl border-2 border-slate-700 bg-white px-5 py-3 font-bold"
+                onClick={() => void loadClosureNotifications()}
+                type="button"
+              >
+                Tentar novamente
+              </button>
+            </div>
+          ) : closureNotificationsStatus === 'loading' ? (
+            <p className="mt-3" role="status">A carregar os alertas de fecho...</p>
+          ) : closureNotifications.length ? (
+            <ul className="mt-3 space-y-3">
+              {closureNotifications.map((alert) => (
+                <li key={alert.id} className="rounded-xl border-2 border-red-200 bg-white p-4">
+                  <p className="font-bold">{alert.serviceName}</p>
+                  <p className="text-sm text-slate-700">
+                    {TYPE_LABELS[alert.serviceType] ?? alert.serviceType}
+                    {alert.coarseLocation ? ` · ${alert.coarseLocation}` : ''}
+                  </p>
+                  <p className="mt-2">{alert.message}</p>
+                  <p className="mt-1 text-sm text-slate-700">
+                    {formatDate(alert.createdAt)} · {NOTIFICATION_STATUS_LABELS[alert.notification?.status] ?? 'Estado da notificação desconhecido.'}
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      className="min-h-12 rounded-xl bg-sky-800 px-5 py-2 font-bold text-white hover:bg-sky-900"
+                      onClick={() => runSearch({
+                        nextType: alert.serviceType,
+                        zone: alert.coarseLocation ?? '',
+                        tags: [],
+                        status: 'OPEN'
+                      })}
+                      type="button"
+                    >
+                      Procurar alternativa
+                    </button>
+                    <button
+                      className="min-h-12 rounded-xl border-2 border-slate-700 bg-white px-5 py-2 font-bold"
+                      onClick={() => openServiceFromAlert(alert.serviceId)}
+                      type="button"
+                    >
+                      Ver detalhes
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-3">Sem alertas de fecho de momento.</p>
+          )}
+        </section>
+
+        <section className="mb-8 rounded-2xl border-2 border-sky-800 bg-sky-50 p-5" aria-labelledby="dashboard-followed-title">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 id="dashboard-followed-title" className="text-2xl font-bold">Serviços que acompanho</h2>
+            <button
+              className="min-h-12 rounded-xl border-2 border-sky-800 bg-white px-5 py-2 font-bold hover:bg-sky-100"
+              onClick={() => void loadReliedServices()}
+              type="button"
+            >
+              Atualizar
+            </button>
+          </div>
+          <p className="mt-1 text-slate-800">
+            Recebe um alerta aqui e no seu telemóvel se um destes serviços fechar.
+          </p>
+          {followedServiceError ? (
+            <p className="mt-3 font-semibold text-red-950" role="alert">{followedServiceError}</p>
+          ) : null}
+          {followedServiceMessage ? (
+            <p className="mt-3 font-semibold text-emerald-950" role="status">{followedServiceMessage}</p>
+          ) : null}
+          {reliedServicesError ? (
+            <div className="mt-3" role="alert">
+              <p className="font-semibold text-red-950">{reliedServicesError}</p>
+              <button
+                className="mt-2 min-h-12 rounded-xl border-2 border-slate-700 bg-white px-5 py-3 font-bold"
+                onClick={() => void loadReliedServices()}
+                type="button"
+              >
+                Tentar novamente
+              </button>
+            </div>
+          ) : reliedServicesStatus === 'loading' ? (
+            <p className="mt-3" role="status">A carregar os serviços que acompanha...</p>
+          ) : reliedServices.length ? (
+            <ul className="mt-3 space-y-3">
+              {reliedServices.map((service) => (
+                <li key={service.serviceId} className="rounded-xl border-2 border-sky-200 bg-white p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="font-bold">{service.name}</p>
+                      <p className="text-sm text-slate-700">
+                        {TYPE_LABELS[service.type] ?? service.type}
+                        {service.coarseLocation ? ` · ${service.coarseLocation}` : ''}
+                      </p>
+                    </div>
+                    <StatusBadge service={service} />
+                  </div>
+                  {service.expired ? (
+                    <p className="mt-2 text-sm font-semibold text-amber-950">
+                      Informação por confirmar. Ligue antes de contar com este serviço.
+                    </p>
+                  ) : null}
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      className="min-h-12 rounded-xl bg-sky-800 px-5 py-2 font-bold text-white hover:bg-sky-900"
+                      onClick={() => runSearch({
+                        nextType: service.type,
+                        zone: service.coarseLocation ?? '',
+                        tags: [],
+                        status: 'OPEN'
+                      })}
+                      type="button"
+                    >
+                      Procurar alternativa
+                    </button>
+                    <button
+                      className="min-h-12 rounded-xl border-2 border-slate-700 bg-white px-5 py-2 font-bold"
+                      onClick={() => openServiceFromAlert(service.serviceId)}
+                      type="button"
+                    >
+                      Ver detalhes
+                    </button>
+                    {service.contactPhone ? (
+                      <a
+                        className="inline-flex min-h-12 items-center rounded-xl bg-emerald-800 px-5 py-2 font-bold text-white hover:bg-emerald-900"
+                        href={`tel:${service.contactPhone}`}
+                        aria-label={`Ligar para ${service.name}`}
+                      >
+                        Ligar
+                      </a>
+                    ) : null}
+                    <button
+                      className="min-h-12 rounded-xl border-2 border-red-800 bg-white px-5 py-2 font-bold text-red-900 hover:bg-red-50 disabled:opacity-60"
+                      disabled={followedServiceActionId === service.serviceId}
+                      onClick={() => void handleUnrelyOnService(service.serviceId)}
+                      type="button"
+                    >
+                      {followedServiceActionId === service.serviceId ? 'A remover...' : 'Deixar de acompanhar'}
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-3">Ainda não acompanha nenhum serviço. Abra um serviço e escolha «Avisar-me se este serviço fechar».</p>
+          )}
+        </section>
+
         <section className="mb-8 rounded-2xl border-2 border-emerald-800 bg-emerald-50 p-5" aria-labelledby="dashboard-contacts-title">
           <h2 id="dashboard-contacts-title" className="text-2xl font-bold">Os meus contactos de emergência</h2>
           {careProfile?.emergencyContacts?.length ? (
@@ -4385,6 +4651,40 @@ export default function App() {
               <p className="mt-6 rounded-xl border-2 border-amber-700 bg-amber-50 p-4 font-semibold text-amber-950">
                 A disponibilidade em tempo real não é garantida. Confirme sempre diretamente por telefone.
               </p>
+
+              {authUser?.role === 'CAREGIVER' ? (
+                <div className="mt-4 rounded-xl border-2 border-sky-800 bg-sky-50 p-4">
+                  <p className="font-bold">Quer ser avisado se este serviço fechar?</p>
+                  <p className="mt-1 text-slate-800">
+                    Acompanhe este serviço para receber um alerta no painel e no seu telemóvel se ele encerrar.
+                  </p>
+                  {reliedServices.some((item) => item.serviceId === serviceDetail.id) ? (
+                    <button
+                      className="mt-3 min-h-12 rounded-xl border-2 border-red-800 bg-white px-5 py-2 font-bold text-red-900 hover:bg-red-50 disabled:opacity-60"
+                      disabled={followedServiceActionId === serviceDetail.id}
+                      onClick={() => void handleUnrelyOnService(serviceDetail.id)}
+                      type="button"
+                    >
+                      {followedServiceActionId === serviceDetail.id ? 'A remover...' : 'Deixar de acompanhar'}
+                    </button>
+                  ) : (
+                    <button
+                      className="mt-3 min-h-12 rounded-xl bg-sky-800 px-5 py-2 font-bold text-white hover:bg-sky-900 disabled:opacity-60"
+                      disabled={followedServiceActionId === serviceDetail.id}
+                      onClick={() => void handleRelyOnService(serviceDetail.id)}
+                      type="button"
+                    >
+                      {followedServiceActionId === serviceDetail.id ? 'A guardar...' : 'Avisar-me se este serviço fechar'}
+                    </button>
+                  )}
+                  {followedServiceMessage ? (
+                    <p className="mt-3 font-semibold text-emerald-950" role="status">{followedServiceMessage}</p>
+                  ) : null}
+                  {followedServiceError ? (
+                    <p className="mt-3 font-semibold text-red-950" role="alert">{followedServiceError}</p>
+                  ) : null}
+                </div>
+              ) : null}
             </article>
           ) : null}
         </section>

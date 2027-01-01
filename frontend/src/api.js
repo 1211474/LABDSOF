@@ -358,6 +358,67 @@ export function cancelSupportRequest(id) {
     method: 'PATCH'
   })
 }
+
+async function followedServicesCall(path, fallbackMessage, options = {}) {
+  const response = await fetch(apiUrl(`/api/v1/caregivers/me/${path}`), {
+    ...options,
+    headers: { 'Content-Type': 'application/json', ...authenticatedHeaders() }
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    const error = new Error(body.detail || fallbackMessage)
+    error.status = response.status
+    throw error
+  }
+  return body
+}
+
+export async function fetchReliedServices() {
+  const response = await fetch(apiUrl('/api/v1/caregivers/me/relied-services'), {
+    headers: authenticatedHeaders()
+  })
+  const body = await response.json().catch(() => ([]))
+  if (!response.ok) {
+    const error = new Error(body.detail || 'Não foi possível carregar os serviços que acompanha.')
+    error.status = response.status
+    throw error
+  }
+  return body
+}
+
+export function relyOnService(serviceId) {
+  return followedServicesCall(
+    `relied-services/${serviceId}`,
+    'Não foi possível acompanhar este serviço.',
+    { method: 'PUT' }
+  )
+}
+
+export async function unrelyOnService(serviceId) {
+  const response = await fetch(apiUrl(`/api/v1/caregivers/me/relied-services/${serviceId}`), {
+    method: 'DELETE',
+    headers: authenticatedHeaders()
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}))
+    const error = new Error(body.detail || 'Não foi possível deixar de acompanhar este serviço.')
+    error.status = response.status
+    throw error
+  }
+}
+
+export async function fetchClosureNotifications() {
+  const response = await fetch(apiUrl('/api/v1/caregivers/me/closure-notifications'), {
+    headers: authenticatedHeaders()
+  })
+  const body = await response.json().catch(() => ([]))
+  if (!response.ok) {
+    const error = new Error(body.detail || 'Não foi possível carregar os alertas de fecho.')
+    error.status = response.status
+    throw error
+  }
+  return body
+}
 export async function askNavigator(query) {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 8000)

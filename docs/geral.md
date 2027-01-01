@@ -841,7 +841,7 @@ Stories are estimated with standard Fibonacci story points (1, 2, 3, 5, 8, 13) a
 | US29 | E4 | Show community reports separate from Official | As a caregiver, I want community reports clearly separated from official provider information, so that I can use both without confusing them. | Won't (this time) | 3 |
 | US30 | E5 | Send to several people | As a caregiver, I want to send a support request to several people, so that I have a better chance of getting help. | Won't (this time) | 5 |
 | US31 | E5 | Choose next contact after a decline | As a caregiver, I want to choose the next contact when a request is declined, so that I can keep looking for help. | Won't (this time) | 3 |
-| US32 | E6 | Notify families of a closure | As a caregiver, I want to be notified when a service I rely on closes, so that I can plan an alternative. | Won't (this time) | 5 |
+| US32 | E6 | Notify families of a closure | As a caregiver, I want to be notified when a service I rely on closes, so that I can plan an alternative. | Should | 5 |
 
 ## Cross-cutting (every release)
 
@@ -1185,6 +1185,51 @@ Additional invariants enforced by the implementation:
 - `ACCEPTED` requests never expire automatically. `CANCELLED`, `EXPIRED`, and past-due unanswered requests are excluded from support member inboxes and reject late answers with `409`. Late notification results never overwrite `CANCELLED` or `EXPIRED`.
 
 
+### US32: Notify families of a closure
+
+> Proposed with the implementation, as the story had no acceptance criteria in the snapshot. To be confirmed by the team.
+
+```gherkin
+Given an authenticated caregiver,
+When they mark a service as one they rely on,
+Then the service appears in their followed-services list and they can stop following it at any time.
+And only the authenticated caregiver can see or change their own followed services and alerts.
+
+Given a service has caregivers following it and its status changes from a non-closed state to CLOSED or TEMPORARILY_CLOSED,
+When the provider publishes the update,
+Then one closure notification per relying caregiver is written to the transactional outbox in the same transaction as the status update and audit record.
+And a caregiver who is not following the service is not notified.
+
+Given a service is already closed and the provider publishes CLOSED again,
+Then no duplicate closure notification is sent for the same closure episode.
+Given the service reopens and closes again,
+Then the new closure is a separate notification episode.
+
+Given a caregiver has a pending closure alert and stops following the service before delivery,
+Then that pending alert is cancelled and never delivered.
+Given a closure alert was already delivered,
+Then stopping to follow the service keeps it in the caregiver's alert history.
+
+Given the outbox delivery fails,
+Then the closure alert is retried a bounded number of times with the same idempotent delivery key, never producing duplicates.
+And a closure notification never changes any support request's state.
+
+Given a caregiver receives a closure alert,
+Then the alert and the followed-services dashboard section show the pt-PT closure message and offer a prominent way to search for an alternative (and call the service) while confirming that availability is not guaranteed.
+```
+
+Additional invariants enforced by the implementation:
+- `GET`/`PUT`/`DELETE /api/v1/caregivers/me/relied-services[/{serviceId}]` and
+  `GET /api/v1/caregivers/me/closure-notifications` require the `CAREGIVER` role (`401` unauthenticated, `403`
+  other roles or no caregiver profile). Following and unfollowing are idempotent; unknown services return `404`.
+- Closure alerts use the existing transactional outbox with `kind = SERVICE_CLOSURE` and no
+  `support_request_id`. The outbox row has a deterministic `delivery_key` per service, caregiver and closure
+  episode; provider status updates lock the service row so concurrent closes cannot duplicate notifications.
+  If the status update or audit record rolls back, the closure outbox rows roll back with it.
+- Alert messages contain only Tier 3 public/operational data (service name, coarse location, closed or
+  temporarily closed) and are delivered to the relying caregiver's phone number; cancelled alerts are hidden
+  from `GET /closure-notifications` and from the dashboard.
+
 ### US27: Set up the care profile on behalf of a caregiver
 
 Scope note (draft for team review): US27 delivers **assisted setup in the caregiver's own authenticated session** — a family member guides or operates the UI next to the caregiver. It does **not** grant cross-account access or delegation; that is separate functionality covered by US26.
@@ -1274,8 +1319,8 @@ The release plan follows the story map. **Allocation of stories to the actual sp
 | Release | Goal | Stories |
 | ---| ---| --- |
 | Release 1: Walking skeleton | Thinnest end-to-end version: a caregiver logs in, finds a service (standard or AI search), checks it and calls, and sends a support request; a verified provider updates status. | US01–US16 + cross-cutting (US33–US40): 97 pts |
-| Release 2 | Extend the skeleton: dashboard, filters, expiry warnings, request responses and status, provider validity, correction and audit, assisted caregiver profile setup. | US17–US25, US27: 33 pts |
-| Release n (later) | Later ideas: cross-account family access delegation (US26), community reports, multi-recipient requests, closure notifications. | US26, US28–US32: 26 pts |
+| Release 2 | Extend the skeleton: dashboard, filters, expiry warnings, request responses and status, provider validity, correction and audit, assisted caregiver profile setup, service closure notifications. | US17–US25, US27, US32: 38 pts |
+| Release n (later) | Later ideas: cross-account family access delegation (US26), community reports, multi-recipient requests. | US26, US28–US31: 21 pts |
 
 The initial release focuses on an urban pilot deployment (e.g., Porto / Campanhã / Boavista) to validate core assumptions with informal caregivers and local service providers.
 
