@@ -2271,6 +2271,8 @@ export default function App() {
   const [assistantResult, setAssistantResult] = useState(null)
   const [assistantError, setAssistantError] = useState('')
   const [assistantLoading, setAssistantLoading] = useState(false)
+  const assistantForm = useRef(null)
+  const assistantResponse = useRef(null)
 
   useEffect(() => {
     document.documentElement.classList.toggle('large-text', largeText)
@@ -2285,6 +2287,16 @@ export default function App() {
     }
     return () => window.removeEventListener('hashchange', handleHashChange)
   }, [])
+
+  // With the question bar pinned to the bottom (small screens, set in CSS), a new answer
+  // would often start off screen, so bring it into view.
+  useEffect(() => {
+    if (!assistantResult && !assistantError) return
+    const form = assistantForm.current
+    if (form && window.getComputedStyle(form).position === 'fixed') {
+      assistantResponse.current?.scrollIntoView({ block: 'start' })
+    }
+  }, [assistantResult, assistantError])
 
   useEffect(() => {
     document.title = `${TOOL_TITLES[activeView]} | CareBnB`
@@ -4104,7 +4116,10 @@ export default function App() {
       </div>
       </div>
       {authUser?.role !== 'PROVIDER' ? (
-      <div hidden={activeView !== 'assistant'}>
+      <div
+        className="max-md:pb-[calc(4rem+env(safe-area-inset-bottom))]"
+        hidden={activeView !== 'assistant'}
+      >
       <ToolHeading
         name="assistant"
         title="Assistente de navegação"
@@ -4118,19 +4133,28 @@ export default function App() {
           Exemplo: “farmácias perto da Boavista”. Nesta fase, a pesquisa usa apenas o diretório verificado.
         </p>
 
-        <form className="mt-4 flex flex-col gap-3 sm:flex-row" onSubmit={handleAsk}>
-          <label className="flex-1">
-            <span className="block font-semibold">Qual é a sua necessidade?</span>
+        <form
+          ref={assistantForm}
+          className="mt-4 flex flex-col gap-3 sm:flex-row max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-10 max-md:mt-0 max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-2 max-md:gap-y-0 max-md:border-t-2 max-md:border-slate-500 max-md:bg-white max-md:px-3 max-md:pt-2 max-md:pb-[calc(0.5rem+env(safe-area-inset-bottom))]"
+          data-testid="assistant-input-bar"
+          onSubmit={handleAsk}
+        >
+          <div className="flex-1 max-md:contents">
+            <label className="block font-semibold max-md:col-span-2" htmlFor="assistant-question">
+              Qual é a sua necessidade?
+            </label>
             <input
-              className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+              id="assistant-question"
+              className="mt-1 min-h-12 w-full min-w-0 rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
               value={question}
               onChange={(event) => setQuestion(event.target.value)}
               placeholder="Ex.: farmácias perto da Boavista"
               type="text"
+              enterKeyHint="search"
             />
-          </label>
+          </div>
           <button
-            className="min-h-12 self-end rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 disabled:opacity-60"
+            className="min-h-12 self-end rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 disabled:opacity-60 max-md:max-w-32 max-md:px-3 max-md:py-1 max-md:leading-tight"
             type="submit"
             disabled={assistantLoading}
           >
@@ -4138,6 +4162,10 @@ export default function App() {
           </button>
         </form>
 
+        <div
+          ref={assistantResponse}
+          className="break-words max-md:[&_a]:scroll-mb-40"
+        >
         {assistantError ? (
           <div className="mt-4 rounded-xl border-2 border-red-700 bg-red-50 p-4 font-semibold text-red-950" role="alert">
             <p>{assistantError}</p>
@@ -4212,6 +4240,7 @@ export default function App() {
             ) : null}
           </div>
         ) : null}
+        </div>
       </section>
       </div>
       ) : activeView === 'assistant' ? (
@@ -4236,11 +4265,11 @@ export default function App() {
               {providerServices.map((service) => (
                 <form
                   key={service.id}
-                  className="grid gap-3 rounded-xl border-2 border-amber-300 bg-white p-4"
+                  className="grid grid-cols-1 gap-3 break-words rounded-xl border-2 border-amber-300 bg-white p-4"
                   onSubmit={(event) => void handleProviderStatusSave(event, service)}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-lg font-bold">{service.name}</h3>
+                    <h3 className="min-w-0 text-lg font-bold">{service.name}</h3>
                     {service.verified ? (
                       <span className="rounded-lg border-2 border-emerald-700 bg-emerald-50 px-3 py-1 text-sm font-bold text-emerald-950">
                         Estado Oficial
@@ -4251,7 +4280,7 @@ export default function App() {
                       </span>
                     )}
                   </div>
-                  <label className="grid gap-1">
+                  <label className="grid grid-cols-1 gap-1">
                     Estado de funcionamento
                     <select name="status" defaultValue={service.currentStatus} className="min-h-12 rounded-lg border-2 border-slate-500 bg-white px-3">
                       <option value="OPEN">Aberto</option>
@@ -4261,7 +4290,7 @@ export default function App() {
                     </select>
                   </label>
                   <RemovePublishedField field="STATUS" service={service} disabled={providerSavingId !== null} onRemove={handleProviderFieldRemoval} />
-                  <label className="grid gap-1">
+                  <label className="grid grid-cols-1 gap-1">
                     Horário
                     <input
                       name="operatingHours"
@@ -4271,7 +4300,7 @@ export default function App() {
                     />
                   </label>
                   <RemovePublishedField field="OPERATING_HOURS" service={service} disabled={providerSavingId !== null} onRemove={handleProviderFieldRemoval} />
-                  <label className="grid gap-1">
+                  <label className="grid grid-cols-1 gap-1">
                     Telefone do serviço
                     <input
                       name="contactPhone"
@@ -4282,7 +4311,7 @@ export default function App() {
                       className="min-h-12 rounded-lg border-2 border-slate-500 px-3"
                     />
                   </label>
-                  <fieldset>
+                  <fieldset className="min-w-0">
                     <legend>Acessibilidade do serviço</legend>
                     <div className="mt-1 grid gap-2 sm:grid-cols-2">
                       {ACCESSIBILITY_TAGS.map(([tag, label]) => (
@@ -4300,7 +4329,7 @@ export default function App() {
                     </div>
                   </fieldset>
                   <RemovePublishedField field="ACCESSIBILITY_TAGS" service={service} disabled={providerSavingId !== null} onRemove={handleProviderFieldRemoval} />
-                  <label className="grid gap-1">
+                  <label className="grid grid-cols-1 gap-1">
                     Aviso oficial
                     <textarea
                       name="officialNotice"
@@ -4311,7 +4340,7 @@ export default function App() {
                     />
                   </label>
                   <RemovePublishedField field="OFFICIAL_NOTICE" service={service} disabled={providerSavingId !== null} onRemove={handleProviderFieldRemoval} />
-                  <div className="grid gap-1">
+                  <div className="grid grid-cols-1 gap-1">
                     <label htmlFor={`valid-until-${service.id}`}>Informação válida até</label>
                     <input
                       id={`valid-until-${service.id}`}
@@ -4322,7 +4351,7 @@ export default function App() {
                       max="9999-12-30T23:59"
                       required
                       aria-describedby={`valid-until-help-${service.id}`}
-                      className="min-h-12 rounded-lg border-2 border-slate-500 px-3"
+                      className="min-h-12 w-full min-w-0 rounded-lg border-2 border-slate-500 px-3"
                     />
                     <p id={`valid-until-help-${service.id}`} className="text-sm text-slate-700">
                       Depois desta data, os cuidadores são avisados de que a informação pode estar desatualizada.
