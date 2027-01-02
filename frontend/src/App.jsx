@@ -2264,6 +2264,11 @@ export default function App() {
   const [supportRequestLoading, setSupportRequestLoading] = useState(false)
   const [supportRequestError, setSupportRequestError] = useState('')
   const [supportRequestResult, setSupportRequestResult] = useState(null)
+  const [nextContactRequestId, setNextContactRequestId] = useState(null)
+  const [nextContactId, setNextContactId] = useState('')
+  const [nextContactLoading, setNextContactLoading] = useState(false)
+  const [nextContactError, setNextContactError] = useState('')
+  const [nextContactMessage, setNextContactMessage] = useState(null)
   const [supportRequests, setSupportRequests] = useState([])
   const [supportRequestsStatus, setSupportRequestsStatus] = useState('loading')
   const [supportRequestsError, setSupportRequestsError] = useState('')
@@ -2702,6 +2707,30 @@ export default function App() {
       setSupportRequestError(requestError.message)
     } finally {
       setSupportRequestLoading(false)
+    }
+  }
+
+  async function handleNextContactSubmit(event, declinedRequest) {
+    event.preventDefault()
+    setNextContactLoading(true)
+    setNextContactError('')
+    setNextContactMessage(null)
+
+    try {
+      const request = await createSupportRequest({
+        recipientContactId: nextContactId,
+        taskCategory: declinedRequest.taskCategory,
+        coarseLocation: declinedRequest.coarseLocation,
+        neededAt: new Date(declinedRequest.neededAt).toISOString()
+      })
+      setSupportRequests((current) => [request, ...current.filter((item) => item.id !== request.id)])
+      setNextContactMessage({ requestId: declinedRequest.id, text: 'Novo pedido enviado ao contacto escolhido.' })
+      setNextContactRequestId(null)
+      setNextContactId('')
+    } catch (requestError) {
+      setNextContactError(requestError.message)
+    } finally {
+      setNextContactLoading(false)
     }
   }
 
@@ -3695,6 +3724,66 @@ export default function App() {
                       {NOTIFICATION_STATUS_LABELS[request.notification?.status] ?? 'Estado da notificação desconhecido.'}
                     </p>
                   )}
+                  {request.status === 'DECLINED' && request.audience !== 'VOLUNTEERS' ? (
+                    <div className="mt-3">
+                      {nextContactMessage?.requestId === request.id ? (
+                        <p className="font-semibold text-emerald-950" role="status">{nextContactMessage.text}</p>
+                      ) : nextContactRequestId === request.id ? (
+                        <form
+                          className="grid gap-3 rounded-xl border-2 border-sky-200 bg-sky-50 p-4 sm:grid-cols-[1fr_auto]"
+                          aria-label={`Escolher outro contacto para ${SUPPORT_TASK_CATEGORY_LABELS[request.taskCategory] ?? request.taskCategory}`}
+                          onSubmit={(event) => void handleNextContactSubmit(event, request)}
+                        >
+                          <label>
+                            <span className="block font-semibold">Escolha outro contacto</span>
+                            <select
+                              className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3"
+                              value={nextContactId}
+                              onChange={(event) => setNextContactId(event.target.value)}
+                              required
+                              disabled={nextContactLoading}
+                            >
+                              <option value="" disabled>Selecione um contacto</option>
+                              {(careProfile?.emergencyContacts ?? [])
+                                .filter((contact) => contact.id !== request.recipientContactId)
+                                .map((contact) => (
+                                  <option key={contact.id} value={contact.id}>
+                                    {contact.displayName} · {contact.phoneNumber}
+                                  </option>
+                                ))}
+                            </select>
+                          </label>
+                          <button
+                            className="min-h-12 self-end rounded-xl bg-sky-800 px-5 py-3 font-bold text-white hover:bg-sky-900 disabled:opacity-60"
+                            type="submit"
+                            disabled={nextContactLoading || !nextContactId}
+                          >
+                            {nextContactLoading ? 'A enviar...' : 'Enviar pedido'}
+                          </button>
+                          {nextContactError ? (
+                            <p className="font-semibold text-red-950 sm:col-span-2" role="alert">{nextContactError}</p>
+                          ) : null}
+                        </form>
+                      ) : (careProfile?.emergencyContacts ?? [])
+                        .some((contact) => contact.id !== request.recipientContactId) ? (
+                        <button
+                          className="min-h-12 rounded-xl border-2 border-sky-800 bg-white px-5 py-2 font-bold text-sky-900 hover:bg-sky-50"
+                          type="button"
+                          onClick={() => {
+                            setNextContactRequestId(request.id)
+                            setNextContactId('')
+                            setNextContactError('')
+                          }}
+                        >
+                          Pedir a outro contacto
+                        </button>
+                      ) : (
+                        <p className="text-sm text-slate-700">
+                          Não há outro contacto disponível. Adicione um contacto ao perfil para voltar a pedir apoio.
+                        </p>
+                      )}
+                    </div>
+                  ) : null}
                   {CANCELLABLE_SUPPORT_REQUEST_STATUSES.includes(request.status) ? (
                     <div className="mt-3">
                       <button

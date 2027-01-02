@@ -477,6 +477,10 @@ Without a matching email, the contact is still notified but cannot answer in the
 There is no sign-up yet, for any role. For local demos, the migrations create `rui@example.com` as a
 support member, with the same demo password as the other demo accounts.
 
+After a contact declines a request, the caregiver can choose **"Pedir a outro contacto"** on the
+dashboard. This creates a separate request with the same task, zone and time, while keeping the
+declined request in the history. The contact who declined is excluded from that choice.
+
 ## Cancel and expire support requests (US50)
 
 Caregivers can cancel requests from the dashboard (`#/inicio`, **"Os meus pedidos de apoio" → "Cancelar pedido"**)
