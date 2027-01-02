@@ -154,6 +154,49 @@ describe('App', () => {
       .toBeInTheDocument()
   })
 
+  it('opens and closes the mobile navigation and closes it after navigating', async () => {
+    render(<App />)
+    await screen.findByText('Farmácia da Boavista')
+    const menu = screen.getByRole('button', { name: 'Menu' })
+    const navigation = screen.getByRole('navigation', { name: 'Áreas da plataforma' })
+
+    expect(menu).toHaveAttribute('aria-expanded', 'false')
+    expect(menu).toHaveAttribute('aria-controls', navigation.id)
+    expect(navigation).toHaveClass('hidden')
+
+    fireEvent.click(menu)
+    expect(menu).toHaveAttribute('aria-expanded', 'true')
+    expect(navigation).not.toHaveClass('hidden')
+    fireEvent.click(menu)
+    expect(menu).toHaveAttribute('aria-expanded', 'false')
+    expect(navigation).toHaveClass('hidden')
+    fireEvent.click(menu)
+    fireEvent.click(within(navigation).getByRole('link', { name: 'Assistente' }))
+    expect(await screen.findByRole('heading', { name: 'Assistente de navegação' })).toBeInTheDocument()
+    expect(window.location.hash).toBe('#/assistente')
+    expect(menu).toHaveAttribute('aria-expanded', 'false')
+    expect(menu).toHaveFocus()
+    expect(navigation).toHaveClass('hidden')
+
+    fireEvent.click(menu)
+    fireEvent.keyDown(navigation, { key: 'Escape' })
+    expect(menu).toHaveFocus()
+    expect(menu).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('closes the mobile menu when the browser changes the hash route', async () => {
+    render(<App />)
+    await screen.findByText('Farmácia da Boavista')
+    const menu = screen.getByRole('button', { name: 'Menu' })
+    fireEvent.click(menu)
+    act(() => {
+      window.history.replaceState({}, '', '#/login')
+      window.dispatchEvent(new Event('hashchange'))
+    })
+    expect(await screen.findByRole('heading', { name: 'Aceder à conta' })).toBeInTheDocument()
+    expect(menu).toHaveAttribute('aria-expanded', 'false')
+  })
+
   it('lets a platform admin verify an organisation and updates its service badge', async () => {
     const unverifiedServices = services.map((service) => ({ ...service, verified: false }))
     const updatedOrganisation = {

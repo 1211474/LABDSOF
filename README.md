@@ -87,6 +87,8 @@ directly without server-side route rewrites:
 
 The dashboard, assisted setup, network, requests, provider and administration pages require the matching signed-in role. These
 links only control navigation; the backend remains authoritative for authentication and access.
+On screens narrower than 768 px, use **Menu** to open navigation; selecting a page closes it.
+The menu can also be closed with Escape while navigating with a keyboard.
 
 ## Standard service search (US05)
 
