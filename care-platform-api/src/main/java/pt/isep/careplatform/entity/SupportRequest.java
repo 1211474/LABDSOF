@@ -54,6 +54,18 @@ public class SupportRequest {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private SupportRequestAudience audience;
+
+    /** Set only on volunteer requests. */
+    @Enumerated(EnumType.STRING)
+    @Column(length = 40)
+    private District district;
+
+    @Column(length = 200)
+    private String note;
+
     /** The support member who accepted or declined the request; null while unanswered. */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "responded_by_user_id")
@@ -83,6 +95,25 @@ public class SupportRequest {
         this.neededAt = neededAt;
         this.createdAt = createdAt;
         this.status = SupportRequestStatus.CREATED;
+        this.audience = SupportRequestAudience.CONTACT;
+    }
+
+    /** A request to the volunteers of a district: it has no recipient contact and starts OPEN. */
+    public static SupportRequest forVolunteers(
+            Caregiver caregiver,
+            SupportTaskCategory taskCategory,
+            District district,
+            Instant neededAt,
+            String note,
+            Instant createdAt
+    ) {
+        SupportRequest request = new SupportRequest(
+                caregiver, null, taskCategory, district.getDisplayName(), neededAt, createdAt);
+        request.audience = SupportRequestAudience.VOLUNTEERS;
+        request.district = district;
+        request.note = note;
+        request.status = SupportRequestStatus.OPEN;
+        return request;
     }
 
     public UUID getId() {
@@ -117,6 +148,18 @@ public class SupportRequest {
         return createdAt;
     }
 
+    public SupportRequestAudience getAudience() {
+        return audience;
+    }
+
+    public District getDistrict() {
+        return district;
+    }
+
+    public String getNote() {
+        return note;
+    }
+
     public User getRespondedBy() {
         return respondedBy;
     }
@@ -132,6 +175,7 @@ public class SupportRequest {
     /** Unaccepted and still open for an answer ("OPEN" in the US50 acceptance criteria). */
     public boolean isOpen() {
         return status == SupportRequestStatus.CREATED
+                || status == SupportRequestStatus.OPEN
                 || status == SupportRequestStatus.NOTIFIED
                 || status == SupportRequestStatus.NOTIFICATION_FAILED;
     }

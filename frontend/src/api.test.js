@@ -5,6 +5,7 @@ import {
   cancelSupportRequest,
   createSupportRequest,
   createVolunteerProfile,
+  createVolunteerSupportRequest,
   fetchAdminOrganisations,
   fetchSupportRequests,
   fetchAccessGrants,
@@ -106,6 +107,39 @@ describe('authenticated API requests', () => {
       })
 
       await expect(createSupportRequest({})).rejects.toThrow('Contacto de apoio não encontrado')
+    })
+  })
+
+  describe('createVolunteerSupportRequest', () => {
+    afterEach(() => {
+      vi.restoreAllMocks()
+      window.localStorage.clear()
+    })
+
+    const request = {
+      district: 'PORTO',
+      supportType: 'SHOPPING',
+      neededAt: '2026-12-05T10:00:00.000Z',
+      note: null
+    }
+
+    it('submits the volunteer request with the caregiver token', async () => {
+      window.localStorage.setItem('carebnb.token', 'caregiver-token')
+      const responseBody = { id: 'request-1', status: 'OPEN', audience: 'VOLUNTEERS' }
+      global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => responseBody })
+
+      await expect(createVolunteerSupportRequest(request)).resolves.toEqual(responseBody)
+      expect(global.fetch).toHaveBeenCalledWith('/api/v1/support-requests/volunteers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer caregiver-token' },
+        body: JSON.stringify(request)
+      })
+    })
+
+    it('keeps the HTTP status of a rejected request', async () => {
+      global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 409, json: async () => ({}) })
+
+      await expect(createVolunteerSupportRequest(request)).rejects.toMatchObject({ status: 409 })
     })
   })
 
