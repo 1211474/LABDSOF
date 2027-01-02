@@ -13,6 +13,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import pt.isep.careplatform.dto.AssignedSupportRequestResponse;
+import pt.isep.careplatform.dto.SupportRequestBatchRequest;
+import pt.isep.careplatform.dto.SupportRequestBatchResponse;
 import pt.isep.careplatform.dto.SupportRequestAnswerRequest;
 import pt.isep.careplatform.dto.SupportRequestRequest;
 import pt.isep.careplatform.dto.SupportRequestResponse;
@@ -45,6 +47,16 @@ public class SupportRequestController {
             @Valid @RequestBody SupportRequestRequest request
     ) {
         return supportRequestService.create(authentication.getName(), request);
+    }
+
+    @PostMapping("/batch")
+    @PreAuthorize("hasRole('CAREGIVER')")
+    @ResponseStatus(HttpStatus.CREATED)
+    public SupportRequestBatchResponse createBatch(
+            Authentication authentication,
+            @Valid @RequestBody SupportRequestBatchRequest request
+    ) {
+        return supportRequestService.createBatch(authentication.getName(), request);
     }
 
     @PostMapping("/volunteers")

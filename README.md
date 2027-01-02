@@ -560,7 +560,7 @@ Users with the `VOLUNTEER` role can manage their own volunteer profile:
 - `GET /api/v1/volunteers/{id}` and `PATCH /api/v1/volunteers/{id}` return or update the profile only for its owner (`403 Forbidden` for any other volunteer or role, `401 Unauthorized` when unauthenticated).
 - `district` must come from the closed list of Portugal's 18 districts + 2 autonomous regions (`District` enum), `supportTypes` from coarse non-medical tags (`VolunteerSupportType` enum: `COMPANIONSHIP`, `TRANSPORT`, `SHOPPING`, `PHARMACY_PICKUP`, `MEAL_PREPARATION`, `OTHER_NON_MEDICAL`), and `notificationsEnabled` toggles eligibility for new requests.
 - `vettingStatus` defaults to `PENDING` (see draft **ADR-014** in `docs/geral.md`) and cannot be supplied by the client. Volunteers are eligible for requests only when `vettingStatus == APPROVED` and `notificationsEnabled == true`.
-- Migration `V23__volunteer_profile.sql` follows `V22__removable_emergency_contacts.sql` and seeds demo account `ines@example.com` (`VOLUNTEER`, same demo password as the other demo accounts). Flyway migration `V24__support_request_cancel_expire.sql` adds the US50 outbox kind and expiry indexes; `V25__volunteer_support_requests.sql` adds volunteer request support; `V26__service_closure_notifications.sql` adds the US32 relied-services table and closure outbox columns.
+- Migration `V23__volunteer_profile.sql` follows `V22__removable_emergency_contacts.sql` and seeds demo account `ines@example.com` (`VOLUNTEER`, same demo password as the other demo accounts). Flyway migration `V24__support_request_cancel_expire.sql` adds the US50 outbox kind and expiry indexes; `V25__volunteer_support_requests.sql` adds volunteer request support; `V26__service_closure_notifications.sql` adds the US32 relied-services table and closure outbox columns; `V27__support_request_batches.sql` groups requests sent to multiple contacts.
 
 ## Request support from volunteers (US46)
 
@@ -612,6 +612,13 @@ a retry or a redelivered outbox row never creates a duplicate notification. Once
 exhausted, the request is marked `NOTIFICATION_FAILED` and the API explicitly surfaces the
 `PERMANENTLY_FAILED` notification status and last error. Messages contain only coarse, non-sensitive
 task details; destination and message content are never logged.
+
+For several contacts, `POST /api/v1/support-requests/batch` accepts the same task details and a
+`recipientContactIds` array with at least two distinct contacts belonging to the caregiver. It
+creates one request and one outbox notification per contact atomically; each response includes their
+shared `batchId`. When one contact accepts, every still-open request in that batch is cancelled.
+Pending initial notifications are suppressed, and contacts who already received the request get a
+cancellation notification through the outbox. A later answer to a cancelled request is rejected.
 
 When a caregiver removes an emergency contact, the requests sent to it stay in the history without
 the contact (`recipientContactId` is `null`), and its phone number is erased from the outbox. A

@@ -20,6 +20,7 @@ public record SupportRequestResponse(
         SupportRequestStatus status,
         NotificationStatusResponse notification,
         Instant createdAt,
+        @JsonInclude(JsonInclude.Include.NON_NULL) UUID batchId,
         // Present only on volunteer requests (US46); contact requests keep their original fields.
         @JsonInclude(JsonInclude.Include.NON_NULL) SupportRequestAudience audience,
         @JsonInclude(JsonInclude.Include.NON_NULL) District district,
@@ -42,6 +43,7 @@ public record SupportRequestResponse(
                         outbox.getDeliveredAt()
                 ),
                 request.getCreatedAt(),
+                request.getRequestBatch() == null ? null : request.getRequestBatch().getId(),
                 request.getAudience() == SupportRequestAudience.VOLUNTEERS ? request.getAudience() : null,
                 request.getDistrict(),
                 request.getNote()

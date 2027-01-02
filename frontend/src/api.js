@@ -311,6 +311,22 @@ export async function createSupportRequest(request) {
   return body
 }
 
+export async function createSupportRequestBatch(request) {
+  const response = await fetch(apiUrl('/api/v1/support-requests/batch'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authenticatedHeaders()
+    },
+    body: JSON.stringify(request)
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(body.detail || 'Não foi possível enviar os pedidos de apoio.')
+  }
+  return body.requests
+}
+
 // Callers explain errors by their status (409: limit of open volunteer requests).
 export function createVolunteerSupportRequest(request) {
   return supportRequestCall('volunteers', 'Não foi possível criar o pedido a voluntários.', {
