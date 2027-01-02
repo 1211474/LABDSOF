@@ -192,7 +192,7 @@ describe('App', () => {
     })
 
     render(<App />)
-    await screen.findByText('Fonte comunitária (não verificada)')
+    await screen.findByText('Fonte não verificada')
     await openLoginPage()
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'admin@example.com' } })
     fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
@@ -366,6 +366,7 @@ describe('App', () => {
   it('hides organisation details immediately when verification is revoked', async () => {
     const verifiedService = {
       ...services[0],
+      officialNotice: 'Obras no balcão',
       organisationEmail: 'contact@example.org',
       organisationPhone: '+351 220 000 000',
       organisationWebsite: 'https://example.org',
@@ -410,8 +411,9 @@ describe('App', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Revogar verificação' }))
 
-    expect(await screen.findByText('Fonte comunitária (não verificada)')).toBeInTheDocument()
+    expect(await screen.findByText('Fonte não verificada')).toBeInTheDocument()
     expect(screen.queryByTestId('organisation-public-details')).not.toBeInTheDocument()
+    expect(screen.queryByText('Obras no balcão')).not.toBeInTheDocument()
   })
 
   describe('service audit history', () => {
@@ -1819,6 +1821,98 @@ describe('App', () => {
     expect(screen.queryByTestId('service-detail-source')).not.toBeInTheDocument()
   })
 
+  describe('community reports', () => {
+    const report = { category: 'CLOSED', count: 2, lastReportedAt: '2026-12-30T10:00:00Z' }
+
+    it('warns in the results and the details without changing the official status', async () => {
+      const reported = { ...services[0], communityReports: [report] }
+      global.fetch = vi.fn((url) => Promise.resolve({
+        ok: true,
+        json: async () => (url === `/api/v1/services/${reported.id}` ? reported : [reported])
+      }))
+      render(<App />)
+
+      const warning = await screen.findByTestId('community-reports')
+      expect(warning).toHaveTextContent(/Não oficial/)
+      expect(warning).toHaveTextContent(/Está fechado: 2 cuidadores/)
+      expect(screen.getByText('Estado Oficial')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: /ver detalhes/i }))
+      await screen.findByTestId('service-detail-source')
+      expect(screen.getByTestId('community-reports')).toHaveTextContent(/Está fechado/)
+      expect(screen.queryByRole('button', { name: 'Enviar aviso' })).not.toBeInTheDocument()
+    })
+
+    it('keeps reports and provider information in separate, labelled sections', async () => {
+      const verified = { ...services[0], officialNotice: 'Obras no balcão', communityReports: [report] }
+      const unverified = { ...verified, id: 'service-2', name: 'Farmácia Nova', verified: false, officialNotice: null }
+      const byId = Object.fromEntries([verified, unverified].map((item) => [`/api/v1/services/${item.id}`, item]))
+      global.fetch = vi.fn((url) => Promise.resolve({
+        ok: true,
+        json: async () => byId[url] ?? [verified, unverified]
+      }))
+      render(<App />)
+
+      function expectSeparateSections() {
+        const official = screen.getByRole('region', { name: 'Informação oficial do prestador: Farmácia da Boavista' })
+        const community = screen.getByRole('region', { name: 'Avisos de outros cuidadores: Farmácia da Boavista' })
+        expect(official).toHaveTextContent('Obras no balcão')
+        expect(official).toHaveTextContent('Última atualização')
+        expect(official).not.toHaveTextContent('Está fechado')
+        expect(official).not.toContainElement(community)
+        expect(community).toHaveTextContent('Não oficial')
+        expect(community).not.toHaveTextContent('Obras no balcão')
+      }
+
+      await screen.findByText('Farmácia Nova')
+      expectSeparateSections()
+      // An unverified provider is neither official nor a caregiver report.
+      const other = screen.getByRole('region', { name: 'Informação de fonte não verificada: Farmácia Nova' })
+      expect(within(other.closest('article')).getByText('Fonte não verificada')).toBeInTheDocument()
+      expect(within(other.closest('article')).queryByText('Estado Oficial')).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getAllByRole('button', { name: /ver detalhes/i })[0])
+      await screen.findByTestId('service-detail-source')
+      expectSeparateSections()
+    })
+
+    it('lets a caregiver report a problem and shows it straight away', async () => {
+      const detailUrl = `/api/v1/services/${services[0].id}`
+      let reportResponse = { ok: false, status: 500 }
+      await openDashboard({
+        profile: dashboardProfile,
+        searchServices: (url) => {
+          if (url === `${detailUrl}/community-reports`) return Promise.resolve(reportResponse)
+          return url === detailUrl ? services[0] : services
+        }
+      })
+      fireEvent.click(screen.getByRole('link', { name: 'Encontrar serviços' }))
+      fireEvent.click(await screen.findByRole('button', { name: /ver detalhes/i }))
+
+      const submit = await screen.findByRole('button', { name: 'Enviar aviso' })
+      fireEvent.click(submit)
+      expect(screen.getByRole('alert')).toHaveTextContent(/escolha o que se passa/i)
+      expect(global.fetch).not.toHaveBeenCalledWith(`${detailUrl}/community-reports`, expect.anything())
+
+      fireEvent.click(screen.getByRole('radio', { name: 'Está fechado' }))
+      fireEvent.click(submit)
+      expect(await screen.findByText(/não foi possível enviar o aviso/i)).toBeInTheDocument()
+      expect(screen.queryByTestId('community-reports')).not.toBeInTheDocument()
+
+      reportResponse = {
+        ok: true,
+        status: 200,
+        json: async () => ({ ...services[0], communityReports: [{ ...report, count: 1 }] })
+      }
+      fireEvent.click(submit)
+      expect(await screen.findByText(/o seu aviso já está visível/i)).toBeInTheDocument()
+      expect(screen.getByTestId('community-reports')).toHaveTextContent(/Está fechado: 1 cuidador,/)
+
+      fireEvent.click(screen.getByRole('button', { name: /voltar aos resultados/i }))
+      expect(screen.getByTestId('community-reports')).toBeInTheDocument()
+    })
+  })
+
   it('shows an error when the service detail request fails', async () => {
     global.fetch = vi.fn((url) => {
       if (url === `/api/v1/services/${services[0].id}`) {
@@ -1866,6 +1960,7 @@ describe('App', () => {
 
     expect(await screen.findByText(/Encontrei 1 resultado para farmácias/i)).toBeInTheDocument()
     expect(screen.getByText(/a pergunta foi interpretada por palavras-chave/i)).toBeInTheDocument()
+    expect(screen.getByText(/usa apenas informação de prestadores verificados/i)).toBeInTheDocument()
     expect(screen.getByTestId('assistant-source-context')).toHaveTextContent(
       /Fonte: Diretório de serviços verificado da plataforma · 1 registo\(s\) verificado\(s\)/
     )

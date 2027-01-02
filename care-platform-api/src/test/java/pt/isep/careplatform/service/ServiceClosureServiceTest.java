@@ -81,7 +81,7 @@ class ServiceClosureServiceTest {
                 supportServiceRepository,
                 reliedServiceRepository,
                 outboxRepository,
-                new ServiceResponseMapper(clock, Duration.ofDays(30)),
+                new ServiceResponseMapper(clock, Duration.ofDays(30), mock(CommunityReportSummaries.class)),
                 clock
         );
     }

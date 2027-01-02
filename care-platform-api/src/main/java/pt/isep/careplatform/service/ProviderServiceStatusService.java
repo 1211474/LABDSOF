@@ -57,10 +57,8 @@ public class ProviderServiceStatusService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Prestador sem organização associada");
         }
 
-        return supportServiceRepository.findByOrganisationIdOrderByNameAsc(provider.getOrganisation().getId())
-                .stream()
-                .map(responseMapper::toResponse)
-                .toList();
+        return responseMapper.toResponses(
+                supportServiceRepository.findByOrganisationIdOrderByNameAsc(provider.getOrganisation().getId()));
     }
 
     public ServiceResponse updateStatus(UUID serviceId, String email, ServiceStatusUpdateRequest request) {

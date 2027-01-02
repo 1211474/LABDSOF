@@ -50,11 +50,10 @@ public class ServiceCatalogService {
             services = repository.findAll(Sort.by(Sort.Direction.ASC, "name"));
         }
 
-        return services.stream()
+        return responseMapper.toResponses(services.stream()
                 .filter(service -> service.getAccessibilityTags().containsAll(requiredTags))
                 .filter(service -> status == null || status.matches(service.getCurrentStatus()))
-                .map(responseMapper::toResponse)
-                .toList();
+                .toList());
     }
 
     public ServiceResponse getById(UUID id) {

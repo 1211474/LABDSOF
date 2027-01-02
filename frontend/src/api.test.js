@@ -23,6 +23,7 @@ import {
   fetchVolunteerProfile,
   setOrganisationVerification,
   removeProviderServiceInformation,
+  submitCommunityReport,
   updateOrganisationDetails,
   updateProviderServiceStatus,
   updateVolunteerProfile
@@ -303,6 +304,25 @@ describe('family access to a care profile', () => {
 
     await expect(fetchSharedProfile('c1')).rejects.toMatchObject({ status: 403 })
     await expect(removeCareRecipient('c1', 'r1')).rejects.toMatchObject({ status: 403 })
+  })
+})
+
+describe('submitCommunityReport', () => {
+  it('sends only the category with the session token', async () => {
+    window.localStorage.setItem('carebnb.token', 'caregiver-token')
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ id: 'service-1' }) })
+
+    await expect(submitCommunityReport('service-1', 'CLOSED')).resolves.toEqual({ id: 'service-1' })
+    expect(global.fetch).toHaveBeenCalledWith('/api/v1/services/service-1/community-reports', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer caregiver-token' },
+      body: JSON.stringify({ category: 'CLOSED' })
+    })
+  })
+
+  it.each([[401, /sessão expirou/], [500, /não foi possível enviar/i]])('explains a %i error', async (status, message) => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status })
+    await expect(submitCommunityReport('service-1', 'CLOSED')).rejects.toThrow(message)
   })
 })
 

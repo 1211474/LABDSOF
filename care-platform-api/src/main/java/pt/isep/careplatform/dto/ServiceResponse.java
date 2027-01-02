@@ -28,10 +28,17 @@ public record ServiceResponse(
         String officialNotice,
         List<String> accessibilityTags,
         Instant validUntil,
-        boolean expired
+        boolean expired,
+        /* Recent, unverified warnings from caregivers (US28); never part of the official information. */
+        List<CommunityReportSummary> communityReports
 ) {
 
-    public static ServiceResponse from(SupportService service, Instant validUntil, boolean expired) {
+    public static ServiceResponse from(
+            SupportService service,
+            Instant validUntil,
+            boolean expired,
+            List<CommunityReportSummary> communityReports
+    ) {
         var organisation = service.getOrganisation();
         boolean verified = organisation.isVerified();
 
@@ -57,7 +64,8 @@ public record ServiceResponse(
                         .sorted()
                         .toList(),
                 validUntil,
-                expired
+                expired,
+                communityReports
         );
     }
 }
