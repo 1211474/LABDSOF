@@ -596,9 +596,7 @@ describe('App', () => {
     fireEvent.change(within(requestForm).getByLabelText('O que é necessário?'), {
       target: { value: 'MEAL_PREPARATION' }
     })
-    fireEvent.change(within(requestForm).getByLabelText('A quem pedir apoio?'), {
-      target: { value: 'contact-1' }
-    })
+    expect(within(requestForm).getByRole('checkbox', { name: /João/ })).toBeChecked()
     fireEvent.change(within(requestForm).getByPlaceholderText('Ex.: Boavista'), {
       target: { value: 'Campanhã' }
     })
@@ -629,6 +627,90 @@ describe('App', () => {
         }
       })
     )
+  })
+
+  it('sends a request batch to selected contacts and refreshes each response', async () => {
+    const neededAt = new Date(Date.now() + 24 * 60 * 60 * 1000)
+    const futureLocalDateTime = new Date(
+      neededAt.getTime() - neededAt.getTimezoneOffset() * 60_000
+    ).toISOString().slice(0, 16)
+    const caregiverProfile = {
+      ...dashboardProfile,
+      emergencyContacts: [
+        dashboardProfile.emergencyContacts[0],
+        {
+          id: 'contact-2',
+          displayName: 'Marta',
+          phoneNumber: '+351910000003',
+          relationship: 'Amiga'
+        }
+      ]
+    }
+    const initialRequests = [
+      { id: 'request-1', recipientContactId: 'contact-1', batchId: 'batch-1', status: 'CREATED', notification: { status: 'PENDING' } },
+      { id: 'request-2', recipientContactId: 'contact-2', batchId: 'batch-1', status: 'CREATED', notification: { status: 'PENDING' } }
+    ]
+    const statuses = ['ACCEPTED', 'CANCELLED']
+    let submitted
+    global.fetch = vi.fn((url, options = {}) => {
+      if (url === '/api/v1/auth/login') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ token: 'caregiver-token', role: 'CAREGIVER', permissions: [] })
+        })
+      }
+      if (url === '/api/v1/caregivers/me') {
+        return Promise.resolve({ ok: true, json: async () => caregiverProfile })
+      }
+      if (url === '/api/v1/support-requests/batch' && options.method === 'POST') {
+        submitted = JSON.parse(options.body)
+        return Promise.resolve({ ok: true, json: async () => ({ requests: initialRequests }) })
+      }
+      if (url === '/api/v1/support-requests' && !options.method) {
+        return Promise.resolve({ ok: true, json: async () => [] })
+      }
+      if (url.startsWith('/api/v1/support-requests/request-')) {
+        const index = url.endsWith('request-1') ? 0 : 1
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            ...initialRequests[index],
+            status: statuses[index],
+            notification: { status: statuses[index] === 'CANCELLED' ? 'CANCELLED' : 'SENT' }
+          })
+        })
+      }
+      return Promise.resolve({ ok: true, json: async () => services })
+    })
+
+    await loginAsCaregiverToDashboard()
+    await openNetworkPage()
+    const form = await screen.findByRole('form', { name: 'Pedir apoio' })
+    fireEvent.click(within(form).getByRole('checkbox', { name: /Marta/ }))
+    fireEvent.change(within(form).getByLabelText('O que é necessário?'), {
+      target: { value: 'MEAL_PREPARATION' }
+    })
+    fireEvent.change(within(form).getByPlaceholderText('Ex.: Boavista'), {
+      target: { value: 'Campanhã' }
+    })
+    fireEvent.change(within(form).getByLabelText('Quando é necessária a ajuda?'), {
+      target: { value: futureLocalDateTime }
+    })
+    fireEvent.click(within(form).getByRole('button', { name: 'Enviar pedido aos contactos escolhidos' }))
+
+    expect(await screen.findByText('Pedidos enviados a 2 contactos.')).toBeInTheDocument()
+    expect(submitted).toEqual({
+      recipientContactIds: ['contact-1', 'contact-2'],
+      taskCategory: 'MEAL_PREPARATION',
+      coarseLocation: 'Campanhã',
+      neededAt: new Date(futureLocalDateTime).toISOString()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Atualizar estado dos pedidos' }))
+    const martaResult = (await screen.findByText('Marta:')).closest('li')
+    const joaoResult = screen.getByText('João:').closest('li')
+    expect(martaResult).toHaveTextContent('Cancelado')
+    expect(joaoResult).toHaveTextContent('Aceite')
   })
 
   it('switches between service and caregiver views and supports larger text', async () => {

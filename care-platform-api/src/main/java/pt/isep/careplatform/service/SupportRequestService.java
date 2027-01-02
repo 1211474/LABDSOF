@@ -6,6 +6,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import pt.isep.careplatform.dto.SupportRequestRequest;
 import pt.isep.careplatform.dto.SupportRequestResponse;
+import pt.isep.careplatform.dto.SupportRequestBatchRequest;
+import pt.isep.careplatform.dto.SupportRequestBatchResponse;
 import pt.isep.careplatform.dto.VolunteerSupportRequestRequest;
 import pt.isep.careplatform.entity.Caregiver;
 import pt.isep.careplatform.entity.EmergencyContact;
@@ -14,17 +16,21 @@ import pt.isep.careplatform.entity.NotificationOutbox;
 import pt.isep.careplatform.entity.OutboxStatus;
 import pt.isep.careplatform.entity.SupportRequest;
 import pt.isep.careplatform.entity.SupportRequestAudience;
+import pt.isep.careplatform.entity.SupportRequestBatch;
 import pt.isep.careplatform.entity.SupportRequestStatus;
 import pt.isep.careplatform.entity.SupportTaskCategory;
 import pt.isep.careplatform.repository.CaregiverRepository;
 import pt.isep.careplatform.repository.EmergencyContactRepository;
 import pt.isep.careplatform.repository.NotificationOutboxRepository;
 import pt.isep.careplatform.repository.SupportRequestRepository;
+import pt.isep.careplatform.repository.SupportRequestBatchRepository;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.HashSet;
+import java.util.ArrayList;
 import java.util.UUID;
 
 @Service
@@ -36,6 +42,7 @@ public class SupportRequestService {
     private final CaregiverRepository caregiverRepository;
     private final EmergencyContactRepository emergencyContactRepository;
     private final SupportRequestRepository supportRequestRepository;
+    private final SupportRequestBatchRepository supportRequestBatchRepository;
     private final NotificationOutboxRepository outboxRepository;
     private final Clock clock;
 
@@ -43,12 +50,14 @@ public class SupportRequestService {
             CaregiverRepository caregiverRepository,
             EmergencyContactRepository emergencyContactRepository,
             SupportRequestRepository supportRequestRepository,
+            SupportRequestBatchRepository supportRequestBatchRepository,
             NotificationOutboxRepository outboxRepository,
             Clock clock
     ) {
         this.caregiverRepository = caregiverRepository;
         this.emergencyContactRepository = emergencyContactRepository;
         this.supportRequestRepository = supportRequestRepository;
+        this.supportRequestBatchRepository = supportRequestBatchRepository;
         this.outboxRepository = outboxRepository;
         this.clock = clock;
     }
@@ -76,11 +85,52 @@ public class SupportRequestService {
                 savedRequest,
                 UUID.randomUUID(),
                 contact.getPhoneNumber(),
-                buildMessage(request),
+                buildMessage(request.taskCategory(), request.coarseLocation(), request.neededAt()),
                 now
         ));
 
         return SupportRequestResponse.from(savedRequest, outbox);
+    }
+
+    @Transactional
+    public SupportRequestBatchResponse createBatch(String email, SupportRequestBatchRequest request) {
+        Caregiver caregiver = caregiverRepository.findByUser_EmailIgnoreCase(email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Perfil de cuidador não encontrado"));
+        if (new HashSet<>(request.recipientContactIds()).size() != request.recipientContactIds().size()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selecione cada contacto apenas uma vez.");
+        }
+
+        List<EmergencyContact> contacts = request.recipientContactIds().stream()
+                .map(contactId -> emergencyContactRepository
+                        .findByIdAndCaregiver_Id(contactId, caregiver.getId())
+                        .orElseThrow(() -> new ResponseStatusException(
+                                HttpStatus.NOT_FOUND, "Contacto de apoio não encontrado")))
+                .toList();
+
+        Instant now = clock.instant();
+        SupportRequestBatch batch = supportRequestBatchRepository.save(new SupportRequestBatch(caregiver, now));
+        String coarseLocation = request.coarseLocation().trim();
+        List<SupportRequestResponse> responses = new ArrayList<>(contacts.size());
+        for (EmergencyContact contact : contacts) {
+            SupportRequest savedRequest = supportRequestRepository.save(new SupportRequest(
+                    caregiver,
+                    contact,
+                    request.taskCategory(),
+                    coarseLocation,
+                    request.neededAt(),
+                    now,
+                    batch
+            ));
+            NotificationOutbox outbox = outboxRepository.save(new NotificationOutbox(
+                    savedRequest,
+                    UUID.randomUUID(),
+                    contact.getPhoneNumber(),
+                    buildMessage(request.taskCategory(), coarseLocation, request.neededAt()),
+                    now
+            ));
+            responses.add(SupportRequestResponse.from(savedRequest, outbox));
+        }
+        return new SupportRequestBatchResponse(responses);
     }
 
     /**
@@ -217,12 +267,16 @@ public class SupportRequestService {
         return SupportRequestResponse.from(request, outbox);
     }
 
-    private String buildMessage(SupportRequestRequest request) {
+    private String buildMessage(
+            SupportTaskCategory taskCategory,
+            String coarseLocation,
+            Instant neededAt
+    ) {
         return "Pedido de apoio: %s em %s, para %s. Confirme a disponibilidade na plataforma."
                 .formatted(
-                        request.taskCategory(),
-                        request.coarseLocation().trim(),
-                        request.neededAt()
+                        taskCategory,
+                        coarseLocation.trim(),
+                        neededAt
                 );
     }
 }

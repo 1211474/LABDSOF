@@ -9,6 +9,7 @@ import pt.isep.careplatform.entity.NotificationOutbox;
 import pt.isep.careplatform.entity.OutboxStatus;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -18,6 +19,15 @@ public interface NotificationOutboxRepository extends JpaRepository<Notification
     /** Locked until delivery is recorded, so that a contact cannot be removed halfway through it. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     List<NotificationOutbox> findByStatusAndNextAttemptAtLessThanEqual(OutboxStatus status, Instant now);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select outbox from NotificationOutbox outbox
+            where outbox.supportRequest.id in :requestIds
+              and outbox.kind = :kind
+            """)
+    List<NotificationOutbox> findWithLockBySupportRequestIdsAndKind(
+            Collection<UUID> requestIds, NotificationKind kind);
 
     Optional<NotificationOutbox> findBySupportRequest_IdAndKind(UUID supportRequestId, NotificationKind kind);
 

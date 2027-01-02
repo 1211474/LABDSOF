@@ -37,6 +37,11 @@ public class SupportRequest {
     @OnDelete(action = OnDeleteAction.SET_NULL)
     private EmergencyContact recipientContact;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "request_batch_id")
+    @OnDelete(action = OnDeleteAction.SET_NULL)
+    private SupportRequestBatch requestBatch;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "task_category", nullable = false, length = 40)
     private SupportTaskCategory taskCategory;
@@ -88,8 +93,21 @@ public class SupportRequest {
             Instant neededAt,
             Instant createdAt
     ) {
+        this(caregiver, recipientContact, taskCategory, coarseLocation, neededAt, createdAt, null);
+    }
+
+    public SupportRequest(
+            Caregiver caregiver,
+            EmergencyContact recipientContact,
+            SupportTaskCategory taskCategory,
+            String coarseLocation,
+            Instant neededAt,
+            Instant createdAt,
+            SupportRequestBatch requestBatch
+    ) {
         this.caregiver = caregiver;
         this.recipientContact = recipientContact;
+        this.requestBatch = requestBatch;
         this.taskCategory = taskCategory;
         this.coarseLocation = coarseLocation;
         this.neededAt = neededAt;
@@ -126,6 +144,10 @@ public class SupportRequest {
 
     public EmergencyContact getRecipientContact() {
         return recipientContact;
+    }
+
+    public SupportRequestBatch getRequestBatch() {
+        return requestBatch;
     }
 
     public SupportTaskCategory getTaskCategory() {

@@ -8,6 +8,7 @@ import {
   cancelSupportRequest,
   createCaregiverProfile,
   createSupportRequest,
+  createSupportRequestBatch,
   createVolunteerSupportRequest,
   fetchAccessGrants,
   createVolunteerProfile,
@@ -2374,10 +2375,11 @@ export default function App() {
   const [supportTaskCategory, setSupportTaskCategory] = useState('')
   const [supportLocation, setSupportLocation] = useState('')
   const [supportNeededAt, setSupportNeededAt] = useState('')
-  const [supportContactId, setSupportContactId] = useState('')
+  const [supportContactIds, setSupportContactIds] = useState([])
   const [supportRequestLoading, setSupportRequestLoading] = useState(false)
   const [supportRequestError, setSupportRequestError] = useState('')
   const [supportRequestResult, setSupportRequestResult] = useState(null)
+  const [supportRequestBatchResult, setSupportRequestBatchResult] = useState(null)
   const [nextContactRequestId, setNextContactRequestId] = useState(null)
   const [nextContactId, setNextContactId] = useState('')
   const [nextContactLoading, setNextContactLoading] = useState(false)
@@ -2766,7 +2768,7 @@ export default function App() {
       setProfilePhone(profile.phoneNumber)
       setProfileLocation(profile.coarseLocation)
       setSupportLocation(profile.coarseLocation)
-      setSupportContactId(profile.emergencyContacts?.[0]?.id ?? '')
+      setSupportContactIds(profile.emergencyContacts?.[0] ? [profile.emergencyContacts[0].id] : [])
     } catch (requestError) {
       if (requestError.status === 404) {
         setCareProfileStatus('missing')
@@ -2803,19 +2805,39 @@ export default function App() {
 
   async function handleSupportRequestSubmit(event) {
     event.preventDefault()
+    if (supportContactIds.length === 0) {
+      setSupportRequestError('Selecione pelo menos um contacto.')
+      return
+    }
     setSupportRequestLoading(true)
     setSupportRequestError('')
     setSupportRequestResult(null)
+    setSupportRequestBatchResult(null)
 
     try {
-      const request = await createSupportRequest({
-        recipientContactId: supportContactId,
+      const requestDetails = {
         taskCategory: supportTaskCategory,
         coarseLocation: supportLocation.trim(),
         neededAt: new Date(supportNeededAt).toISOString()
-      })
-      setSupportRequestResult(request)
-      setSupportRequests((current) => [request, ...current.filter((item) => item.id !== request.id)])
+      }
+      const requests = supportContactIds.length > 1
+        ? await createSupportRequestBatch({
+            recipientContactIds: supportContactIds,
+            ...requestDetails
+          })
+        : [await createSupportRequest({
+            recipientContactId: supportContactIds[0],
+            ...requestDetails
+          })]
+      if (requests.length === 1) {
+        setSupportRequestResult(requests[0])
+      } else {
+        setSupportRequestBatchResult(requests)
+      }
+      setSupportRequests((current) => [
+        ...requests,
+        ...current.filter((item) => !requests.some((created) => created.id === item.id))
+      ])
       setSupportNeededAt('')
     } catch (requestError) {
       setSupportRequestError(requestError.message)
@@ -2852,7 +2874,23 @@ export default function App() {
     setSupportRequestLoading(true)
     setSupportRequestError('')
     try {
-      setSupportRequestResult(await fetchSupportRequest(supportRequestResult.id))
+      if (supportRequestBatchResult?.length) {
+        const requests = await Promise.all(
+          supportRequestBatchResult.map((request) => fetchSupportRequest(request.id))
+        )
+        setSupportRequestBatchResult(requests)
+        setSupportRequests((current) => [
+          ...requests,
+          ...current.filter((item) => !requests.some((request) => request.id === item.id))
+        ])
+      } else {
+        const request = await fetchSupportRequest(supportRequestResult.id)
+        setSupportRequestResult(request)
+        setSupportRequests((current) => [
+          request,
+          ...current.filter((item) => item.id !== request.id)
+        ])
+      }
     } catch (requestError) {
       setSupportRequestError(requestError.message)
     } finally {
@@ -2867,11 +2905,10 @@ export default function App() {
     setProfilePhone(profile.phoneNumber)
     setProfileLocation(profile.coarseLocation)
     setSupportLocation(profile.coarseLocation)
-    setSupportContactId((current) =>
-      profile.emergencyContacts?.some((contact) => contact.id === current)
-        ? current
-        : (profile.emergencyContacts?.[0]?.id ?? '')
-    )
+    setSupportContactIds((current) => {
+      const selected = current.filter((id) => profile.emergencyContacts?.some((contact) => contact.id === id))
+      return selected.length ? selected : (profile.emergencyContacts?.[0] ? [profile.emergencyContacts[0].id] : [])
+    })
   }
 
   function handleAssistedSetupCompleted(profile) {
@@ -2894,9 +2931,10 @@ export default function App() {
     setSupportTaskCategory('')
     setSupportLocation('')
     setSupportNeededAt('')
-    setSupportContactId('')
+    setSupportContactIds([])
     setSupportRequestError('')
     setSupportRequestResult(null)
+    setSupportRequestBatchResult(null)
     setSupportRequests([])
     setSupportRequestsStatus('loading')
     setSupportRequestsError('')
@@ -3051,7 +3089,7 @@ export default function App() {
           : [...(current.emergencyContacts ?? []), contact]
       }))
       if (!editingContactId && !careProfile.emergencyContacts?.length) {
-        setSupportContactId(contact.id)
+        setSupportContactIds([contact.id])
       }
       resetContactForm()
       setContactSuccess(editingContactId ? 'Contacto de emergência atualizado.' : 'Contacto de emergência adicionado.')
@@ -3070,9 +3108,7 @@ export default function App() {
         ...current,
         emergencyContacts: current.emergencyContacts.filter((item) => item.id !== contactId)
       }))
-      if (supportContactId === contactId) {
-        setSupportContactId(careProfile.emergencyContacts.find((contact) => contact.id !== contactId)?.id ?? '')
-      }
+      setSupportContactIds((current) => current.filter((id) => id !== contactId))
       if (editingContactId === contactId) resetContactForm()
       setContactSuccess('Contacto de emergência removido.')
       void loadSupportRequests()
@@ -3824,6 +3860,13 @@ export default function App() {
                         {request.coarseLocation}
                         {request.neededAt ? ` · ${formatRequestDate(request.neededAt)}` : ''}
                       </p>
+                      {request.recipientContactId ? (
+                        <p className="text-sm text-slate-700">
+                          Contacto: {careProfile?.emergencyContacts?.find(
+                            (contact) => contact.id === request.recipientContactId
+                          )?.displayName ?? 'Contacto'}
+                        </p>
+                      ) : null}
                     </div>
                     <span className="rounded-lg border-2 border-emerald-700 bg-emerald-100 px-3 py-1 font-bold text-emerald-950">
                       {SUPPORT_REQUEST_STATUS_LABELS[request.status] ?? request.status}
@@ -4537,23 +4580,27 @@ export default function App() {
                     ))}
                   </select>
                 </label>
-                <label>
-                  <span className="block font-semibold">A quem pedir apoio?</span>
-                  <select
-                    className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
-                    value={supportContactId}
-                    onChange={(event) => setSupportContactId(event.target.value)}
-                    required
-                    disabled={!careProfile.emergencyContacts?.length || supportRequestLoading}
-                  >
-                    <option value="" disabled>Selecione um contacto</option>
-                    {(careProfile.emergencyContacts ?? []).map((contact) => (
-                      <option key={contact.id} value={contact.id}>
-                        {contact.displayName} · {contact.phoneNumber}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <fieldset className="grid gap-2">
+                  <legend className="font-semibold">A quem pedir apoio?</legend>
+                  <p className="text-sm text-slate-700">Pode selecionar várias pessoas; cada uma recebe o pedido individualmente.</p>
+                  {(careProfile.emergencyContacts ?? []).map((contact) => (
+                    <label
+                      key={contact.id}
+                      className="flex min-h-12 items-center gap-3 rounded-xl border-2 border-slate-500 bg-white px-4 py-2"
+                    >
+                      <input
+                        className="h-5 w-5 shrink-0"
+                        type="checkbox"
+                        checked={supportContactIds.includes(contact.id)}
+                        onChange={(event) => setSupportContactIds((current) => event.target.checked
+                          ? [...current, contact.id]
+                          : current.filter((id) => id !== contact.id))}
+                        disabled={supportRequestLoading}
+                      />
+                      <span>{contact.displayName} · {contact.phoneNumber}</span>
+                    </label>
+                  ))}
+                </fieldset>
                 <label>
                   <span className="block font-semibold">Zona aproximada</span>
                   <input
@@ -4587,34 +4634,61 @@ export default function App() {
                 <button
                   className="min-h-12 rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-60"
                   type="submit"
-                  disabled={supportRequestLoading || !careProfile.emergencyContacts?.length}
+                  disabled={supportRequestLoading || !careProfile.emergencyContacts?.length || !supportContactIds.length}
                 >
-                  {supportRequestLoading ? 'A enviar pedido...' : 'Enviar pedido de apoio'}
+                  {supportRequestLoading
+                    ? 'A enviar pedido...'
+                    : supportContactIds.length > 1
+                      ? 'Enviar pedido aos contactos escolhidos'
+                      : 'Enviar pedido de apoio'}
                 </button>
               </div>
               {supportRequestError ? (
                 <p className="mt-3 font-semibold text-red-950" role="alert">{supportRequestError}</p>
               ) : null}
-              {supportRequestResult ? (
+              {supportRequestResult || supportRequestBatchResult ? (
                 <div className="mt-4 rounded-xl border-2 border-emerald-700 bg-white p-4" role="status">
-                  <p className="font-bold">
-                    Pedido registado. Estado: {supportRequestResult.status === 'ACCEPTED'
-                      ? 'Pedido aceite'
-                      : supportRequestResult.status === 'DECLINED'
-                        ? 'Pedido recusado'
-                        : SUPPORT_REQUEST_STATUS_LABELS[supportRequestResult.status] ?? supportRequestResult.status}.
-                  </p>
-                  <p className="mt-1">
-                    {NOTIFICATION_STATUS_LABELS[supportRequestResult.notification?.status]
-                      ?? 'Estado da notificação desconhecido.'}
-                  </p>
+                  {supportRequestBatchResult ? (
+                    <>
+                      <p className="font-bold">Pedidos enviados a {supportRequestBatchResult.length} contactos.</p>
+                      <ul className="mt-2 space-y-2">
+                        {supportRequestBatchResult.map((request) => {
+                          const contactName = careProfile.emergencyContacts?.find(
+                            (contact) => contact.id === request.recipientContactId
+                          )?.displayName ?? 'Contacto'
+                          return (
+                            <li key={request.id}>
+                              <span className="font-semibold">{contactName}:</span>{' '}
+                              {SUPPORT_REQUEST_STATUS_LABELS[request.status] ?? request.status} ·{' '}
+                              {NOTIFICATION_STATUS_LABELS[request.notification?.status]
+                                ?? 'Estado da notificação desconhecido.'}
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    </>
+                  ) : (
+                    <>
+                      <p className="font-bold">
+                        Pedido registado. Estado: {supportRequestResult.status === 'ACCEPTED'
+                          ? 'Pedido aceite'
+                          : supportRequestResult.status === 'DECLINED'
+                            ? 'Pedido recusado'
+                            : SUPPORT_REQUEST_STATUS_LABELS[supportRequestResult.status] ?? supportRequestResult.status}.
+                      </p>
+                      <p className="mt-1">
+                        {NOTIFICATION_STATUS_LABELS[supportRequestResult.notification?.status]
+                          ?? 'Estado da notificação desconhecido.'}
+                      </p>
+                    </>
+                  )}
                   <button
                     className="mt-3 min-h-12 rounded-xl border-2 border-emerald-800 px-5 py-2 font-bold text-emerald-950 hover:bg-emerald-50 disabled:opacity-60"
                     disabled={supportRequestLoading}
                     onClick={() => void handleSupportRequestRefresh()}
                     type="button"
                   >
-                    Atualizar estado
+                    {supportRequestBatchResult ? 'Atualizar estado dos pedidos' : 'Atualizar estado'}
                   </button>
                 </div>
               ) : null}
