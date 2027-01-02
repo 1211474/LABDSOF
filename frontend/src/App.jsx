@@ -37,6 +37,7 @@ import {
   fetchVolunteerProfile,
   removeProviderServiceInformation,
   setOrganisationVerification,
+  submitCommunityReport,
   updateCareRecipient,
   updateCaregiverProfile,
   updateEmergencyContact,
@@ -136,6 +137,15 @@ const ACCESSIBILITY_TAGS = [
 ]
 
 const ACCESSIBILITY_TAG_LABELS = Object.fromEntries(ACCESSIBILITY_TAGS)
+
+const COMMUNITY_REPORT_CATEGORIES = [
+  ['CLOSED', 'Está fechado'],
+  ['DIFFERENT_HOURS', 'O horário é diferente do indicado'],
+  ['NO_ANSWER', 'Não atende o telefone'],
+  ['NO_CAPACITY', 'Não tem vagas']
+]
+
+const COMMUNITY_REPORT_LABELS = Object.fromEntries(COMMUNITY_REPORT_CATEGORIES)
 
 const SUPPORT_TASK_CATEGORIES = [
   ['PHARMACY_PICKUP', 'Recolha na farmácia'],
@@ -340,6 +350,59 @@ function ExpiredWarning({ service }) {
   )
 }
 
+/** Says whether the status comes from a verified provider. Never describes caregiver reports (US29). */
+function SourceBadge({ verified }) {
+  return (
+    <span
+      className={`inline-block rounded-lg border-2 px-3 py-1 text-sm font-bold ${
+        verified
+          ? 'border-emerald-700 bg-emerald-50 text-emerald-950'
+          : 'border-amber-700 bg-amber-50 text-amber-950'
+      }`}
+    >
+      {verified ? 'Estado Oficial' : 'Fonte não verificada'}
+    </span>
+  )
+}
+
+function ProviderInformation({ service, heading: Heading, children }) {
+  const title = service.verified ? 'Informação oficial do prestador' : 'Informação de fonte não verificada'
+
+  return (
+    <section className="mt-4" aria-label={`${title}: ${service.name}`}>
+      <Heading className="text-lg font-bold">{title}</Heading>
+      {children}
+    </section>
+  )
+}
+
+/** Warnings from other caregivers (US28), in their own section so they never read as official (US29). */
+function CommunityReports({ service, heading: Heading }) {
+  if (!service.communityReports?.length) return null
+
+  return (
+    <section
+      className="mt-4 rounded-xl border-2 border-dashed border-violet-800 bg-violet-50 p-4 text-violet-950"
+      aria-label={`Avisos de outros cuidadores: ${service.name}`}
+      data-testid="community-reports"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Heading className="text-lg font-bold">Avisos de outros cuidadores</Heading>
+        <span className="rounded-lg border-2 border-violet-800 bg-white px-3 py-1 text-sm font-bold">Não oficial</span>
+      </div>
+      <ul className="mt-2 list-disc space-y-1 pl-5">
+        {service.communityReports.map(({ category, count, lastReportedAt }) => (
+          <li key={category}>
+            {COMMUNITY_REPORT_LABELS[category] ?? category}: {count === 1 ? '1 cuidador' : `${count} cuidadores`},
+            último aviso em {formatDate(lastReportedAt)}
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2">Estes avisos não foram verificados nem alteram o estado indicado acima. Ligue para confirmar.</p>
+    </section>
+  )
+}
+
 function ServiceContact({ service }) {
   const phone = typeof service.contactPhone === 'string' ? service.contactPhone.trim() : ''
 
@@ -480,7 +543,9 @@ function publicOrganisationFields(organisation) {
     organisationEmail: organisation.verified ? organisation.officialEmail : null,
     organisationPhone: organisation.verified ? organisation.officialPhone : null,
     organisationWebsite: organisation.verified ? organisation.website : null,
-    organisationCoarseLocation: organisation.verified ? organisation.coarseLocation : null
+    organisationCoarseLocation: organisation.verified ? organisation.coarseLocation : null,
+    // As in the API, a notice is only official while the organisation is verified.
+    ...(organisation.verified ? {} : { officialNotice: null })
   }
 }
 
@@ -686,6 +751,55 @@ function Feedback({ value }) {
   return value.error
     ? <p className="mt-3 font-semibold text-red-950" role="alert">{value.error}</p>
     : <p className="mt-3 font-semibold text-emerald-950" role="status">{value.success}</p>
+}
+
+/** Lets a caregiver warn others about a service (US28). Fixed reasons only, so no personal details are sent. */
+function CommunityReportForm({ service, onReported }) {
+  const [saving, setSaving] = useState(false)
+  const [feedback, setFeedback] = useState(null)
+
+  async function handleSubmit(event) {
+    event.preventDefault()
+    const category = new FormData(event.currentTarget).get('category')
+    if (!category) {
+      setFeedback({ error: 'Escolha o que se passa com este serviço.' })
+      return
+    }
+    setSaving(true)
+    setFeedback(null)
+
+    try {
+      onReported(await submitCommunityReport(service.id, category))
+      setFeedback({ success: 'Obrigado. O seu aviso já está visível para outros cuidadores.' })
+    } catch (requestError) {
+      setFeedback({ error: requestError.message })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <form className="mt-6 rounded-xl border-2 border-slate-300 p-4" onSubmit={handleSubmit}>
+      <fieldset>
+        <legend className="text-lg font-bold">Avisar outros cuidadores</legend>
+        <p className="mt-1">
+          O que se passa com este serviço? O seu nome não é mostrado. Um novo aviso substitui o seu aviso anterior.
+        </p>
+        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+          {COMMUNITY_REPORT_CATEGORIES.map(([value, label]) => (
+            <label key={value} className="flex min-h-12 items-center gap-3 rounded-xl border-2 border-slate-300 px-4 py-2 font-semibold">
+              <input className="h-5 w-5" type="radio" name="category" value={value} />
+              {label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <button className={`mt-4 ${PRIMARY_BUTTON_CLASS}`} type="submit" disabled={saving}>
+        {saving ? 'A enviar...' : 'Enviar aviso'}
+      </button>
+      <Feedback value={feedback} />
+    </form>
+  )
 }
 
 /** Where a caregiver chooses which family members can open their profile. */
@@ -2266,6 +2380,11 @@ export default function App() {
   const [supportRequestError, setSupportRequestError] = useState('')
   const [supportRequestResult, setSupportRequestResult] = useState(null)
   const [supportRequestBatchResult, setSupportRequestBatchResult] = useState(null)
+  const [nextContactRequestId, setNextContactRequestId] = useState(null)
+  const [nextContactId, setNextContactId] = useState('')
+  const [nextContactLoading, setNextContactLoading] = useState(false)
+  const [nextContactError, setNextContactError] = useState('')
+  const [nextContactMessage, setNextContactMessage] = useState(null)
   const [supportRequests, setSupportRequests] = useState([])
   const [supportRequestsStatus, setSupportRequestsStatus] = useState('loading')
   const [supportRequestsError, setSupportRequestsError] = useState('')
@@ -2727,6 +2846,30 @@ export default function App() {
     }
   }
 
+  async function handleNextContactSubmit(event, declinedRequest) {
+    event.preventDefault()
+    setNextContactLoading(true)
+    setNextContactError('')
+    setNextContactMessage(null)
+
+    try {
+      const request = await createSupportRequest({
+        recipientContactId: nextContactId,
+        taskCategory: declinedRequest.taskCategory,
+        coarseLocation: declinedRequest.coarseLocation,
+        neededAt: new Date(declinedRequest.neededAt).toISOString()
+      })
+      setSupportRequests((current) => [request, ...current.filter((item) => item.id !== request.id)])
+      setNextContactMessage({ requestId: declinedRequest.id, text: 'Novo pedido enviado ao contacto escolhido.' })
+      setNextContactRequestId(null)
+      setNextContactId('')
+    } catch (requestError) {
+      setNextContactError(requestError.message)
+    } finally {
+      setNextContactLoading(false)
+    }
+  }
+
   async function handleSupportRequestRefresh() {
     setSupportRequestLoading(true)
     setSupportRequestError('')
@@ -3020,7 +3163,8 @@ export default function App() {
   }
 
   function showUpdatedService(updated) {
-    const replace = (current) => current.map((item) => item.id === updated.id ? updated : item)
+    // The provider's own list is null for everyone else.
+    const replace = (current) => current?.map((item) => item.id === updated.id ? updated : item) ?? current
     setProviderServices(replace)
     setServices(replace)
     setServiceDetail((current) => current?.id === updated.id ? updated : current)
@@ -3738,6 +3882,66 @@ export default function App() {
                       {NOTIFICATION_STATUS_LABELS[request.notification?.status] ?? 'Estado da notificação desconhecido.'}
                     </p>
                   )}
+                  {request.status === 'DECLINED' && request.audience !== 'VOLUNTEERS' ? (
+                    <div className="mt-3">
+                      {nextContactMessage?.requestId === request.id ? (
+                        <p className="font-semibold text-emerald-950" role="status">{nextContactMessage.text}</p>
+                      ) : nextContactRequestId === request.id ? (
+                        <form
+                          className="grid gap-3 rounded-xl border-2 border-sky-200 bg-sky-50 p-4 sm:grid-cols-[1fr_auto]"
+                          aria-label={`Escolher outro contacto para ${SUPPORT_TASK_CATEGORY_LABELS[request.taskCategory] ?? request.taskCategory}`}
+                          onSubmit={(event) => void handleNextContactSubmit(event, request)}
+                        >
+                          <label>
+                            <span className="block font-semibold">Escolha outro contacto</span>
+                            <select
+                              className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3"
+                              value={nextContactId}
+                              onChange={(event) => setNextContactId(event.target.value)}
+                              required
+                              disabled={nextContactLoading}
+                            >
+                              <option value="" disabled>Selecione um contacto</option>
+                              {(careProfile?.emergencyContacts ?? [])
+                                .filter((contact) => contact.id !== request.recipientContactId)
+                                .map((contact) => (
+                                  <option key={contact.id} value={contact.id}>
+                                    {contact.displayName} · {contact.phoneNumber}
+                                  </option>
+                                ))}
+                            </select>
+                          </label>
+                          <button
+                            className="min-h-12 self-end rounded-xl bg-sky-800 px-5 py-3 font-bold text-white hover:bg-sky-900 disabled:opacity-60"
+                            type="submit"
+                            disabled={nextContactLoading || !nextContactId}
+                          >
+                            {nextContactLoading ? 'A enviar...' : 'Enviar pedido'}
+                          </button>
+                          {nextContactError ? (
+                            <p className="font-semibold text-red-950 sm:col-span-2" role="alert">{nextContactError}</p>
+                          ) : null}
+                        </form>
+                      ) : (careProfile?.emergencyContacts ?? [])
+                        .some((contact) => contact.id !== request.recipientContactId) ? (
+                        <button
+                          className="min-h-12 rounded-xl border-2 border-sky-800 bg-white px-5 py-2 font-bold text-sky-900 hover:bg-sky-50"
+                          type="button"
+                          onClick={() => {
+                            setNextContactRequestId(request.id)
+                            setNextContactId('')
+                            setNextContactError('')
+                          }}
+                        >
+                          Pedir a outro contacto
+                        </button>
+                      ) : (
+                        <p className="text-sm text-slate-700">
+                          Não há outro contacto disponível. Adicione um contacto ao perfil para voltar a pedir apoio.
+                        </p>
+                      )}
+                    </div>
+                  ) : null}
                   {CANCELLABLE_SUPPORT_REQUEST_STATUSES.includes(request.status) ? (
                     <div className="mt-3">
                       <button
@@ -4628,6 +4832,12 @@ export default function App() {
               </p>
             ) : null}
             {assistantResult.services?.length ? (
+              <p className="mt-3">
+                O assistente usa apenas informação de prestadores verificados. Para ver avisos de outros cuidadores,
+                procure o serviço em «Encontrar serviços».
+              </p>
+            ) : null}
+            {assistantResult.services?.length ? (
               <ul className="mt-3 space-y-2">
                 {assistantResult.services.map((service) => (
                   <li key={service.id} className="rounded-lg border border-slate-300 bg-white p-3">
@@ -4927,51 +5137,48 @@ export default function App() {
                     {TYPE_LABELS[serviceDetail.type] ?? serviceDetail.type} · {serviceDetail.coarseLocation}
                   </p>
                 </div>
-                <StatusBadge service={serviceDetail} />
+                <div className="flex flex-col items-start gap-2 sm:items-end">
+                  <StatusBadge service={serviceDetail} />
+                  <SourceBadge verified={serviceDetail.verified} />
+                </div>
               </div>
 
               <ExpiredWarning service={serviceDetail} />
 
-              <dl className="mt-4 grid gap-2 sm:grid-cols-2">
-                <div>
-                  <dt className="font-semibold">Horário</dt>
-                  <dd><OperatingHours service={serviceDetail} /></dd>
-                </div>
-                {serviceDetail.accessibilityTags?.length ? (
+              <ProviderInformation service={serviceDetail} heading="h3">
+                <dl className="mt-2 grid gap-2 sm:grid-cols-2">
                   <div>
-                    <dt className="font-semibold">Acessibilidade indicada</dt>
-                    <dd>{serviceDetail.accessibilityTags.map((tag) => ACCESSIBILITY_TAG_LABELS[tag] ?? tag).join(', ')}</dd>
+                    <dt className="font-semibold">Horário</dt>
+                    <dd><OperatingHours service={serviceDetail} /></dd>
                   </div>
-                ) : null}
-                {serviceDetail.officialNotice ? (
+                  {serviceDetail.accessibilityTags?.length ? (
+                    <div>
+                      <dt className="font-semibold">Acessibilidade indicada</dt>
+                      <dd>{serviceDetail.accessibilityTags.map((tag) => ACCESSIBILITY_TAG_LABELS[tag] ?? tag).join(', ')}</dd>
+                    </div>
+                  ) : null}
+                  {serviceDetail.officialNotice ? (
+                    <div>
+                      <dt className="font-semibold">Aviso oficial</dt>
+                      <dd>{serviceDetail.officialNotice}</dd>
+                    </div>
+                  ) : null}
                   <div>
-                    <dt className="font-semibold">Aviso oficial</dt>
-                    <dd>{serviceDetail.officialNotice}</dd>
+                    <dt className="font-semibold">Fonte da informação</dt>
+                    <dd data-testid="service-detail-source">{serviceDetail.source}</dd>
                   </div>
-                ) : null}
-                <div>
-                  <dt className="font-semibold">Fonte da informação</dt>
-                  <dd data-testid="service-detail-source">{serviceDetail.source}</dd>
-                </div>
-                <div>
-                  <dt className="font-semibold">Última atualização</dt>
-                  <dd data-testid="service-detail-last-updated">{formatDate(serviceDetail.lastUpdated)}</dd>
-                </div>
-              </dl>
+                  <div>
+                    <dt className="font-semibold">Última atualização</dt>
+                    <dd data-testid="service-detail-last-updated">{formatDate(serviceDetail.lastUpdated)}</dd>
+                  </div>
+                </dl>
 
-              <OrganisationPublicDetails service={serviceDetail} />
+                <OrganisationPublicDetails service={serviceDetail} />
+              </ProviderInformation>
+
+              <CommunityReports service={serviceDetail} heading="h3" />
 
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                <span
-                  className={`rounded-lg border-2 px-3 py-1 text-sm font-bold ${
-                    serviceDetail.verified
-                      ? 'border-emerald-700 bg-emerald-50 text-emerald-950'
-                      : 'border-amber-700 bg-amber-50 text-amber-950'
-                  }`}
-                >
-                  {serviceDetail.verified ? 'Estado Oficial' : 'Fonte comunitária (não verificada)'}
-                </span>
-
                 <a
                   className="inline-flex min-h-12 items-center justify-center rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900"
                   href={`tel:${serviceDetail.contactPhone}`}
@@ -4986,37 +5193,40 @@ export default function App() {
               </p>
 
               {authUser?.role === 'CAREGIVER' ? (
-                <div className="mt-4 rounded-xl border-2 border-sky-800 bg-sky-50 p-4">
-                  <p className="font-bold">Quer ser avisado se este serviço fechar?</p>
-                  <p className="mt-1 text-slate-800">
-                    Acompanhe este serviço para receber um alerta no painel e no seu telemóvel se ele encerrar.
-                  </p>
-                  {reliedServices.some((item) => item.serviceId === serviceDetail.id) ? (
-                    <button
-                      className="mt-3 min-h-12 rounded-xl border-2 border-red-800 bg-white px-5 py-2 font-bold text-red-900 hover:bg-red-50 disabled:opacity-60"
-                      disabled={followedServiceActionId === serviceDetail.id}
-                      onClick={() => void handleUnrelyOnService(serviceDetail.id)}
-                      type="button"
-                    >
-                      {followedServiceActionId === serviceDetail.id ? 'A remover...' : 'Deixar de acompanhar'}
-                    </button>
-                  ) : (
-                    <button
-                      className="mt-3 min-h-12 rounded-xl bg-sky-800 px-5 py-2 font-bold text-white hover:bg-sky-900 disabled:opacity-60"
-                      disabled={followedServiceActionId === serviceDetail.id}
-                      onClick={() => void handleRelyOnService(serviceDetail.id)}
-                      type="button"
-                    >
-                      {followedServiceActionId === serviceDetail.id ? 'A guardar...' : 'Avisar-me se este serviço fechar'}
-                    </button>
-                  )}
-                  {followedServiceMessage ? (
-                    <p className="mt-3 font-semibold text-emerald-950" role="status">{followedServiceMessage}</p>
-                  ) : null}
-                  {followedServiceError ? (
-                    <p className="mt-3 font-semibold text-red-950" role="alert">{followedServiceError}</p>
-                  ) : null}
-                </div>
+                <>
+                  <div className="mt-4 rounded-xl border-2 border-sky-800 bg-sky-50 p-4">
+                    <p className="font-bold">Quer ser avisado se este serviço fechar?</p>
+                    <p className="mt-1 text-slate-800">
+                      Acompanhe este serviço para receber um alerta no painel e no seu telemóvel se ele encerrar.
+                    </p>
+                    {reliedServices.some((item) => item.serviceId === serviceDetail.id) ? (
+                      <button
+                        className="mt-3 min-h-12 rounded-xl border-2 border-red-800 bg-white px-5 py-2 font-bold text-red-900 hover:bg-red-50 disabled:opacity-60"
+                        disabled={followedServiceActionId === serviceDetail.id}
+                        onClick={() => void handleUnrelyOnService(serviceDetail.id)}
+                        type="button"
+                      >
+                        {followedServiceActionId === serviceDetail.id ? 'A remover...' : 'Deixar de acompanhar'}
+                      </button>
+                    ) : (
+                      <button
+                        className="mt-3 min-h-12 rounded-xl bg-sky-800 px-5 py-2 font-bold text-white hover:bg-sky-900 disabled:opacity-60"
+                        disabled={followedServiceActionId === serviceDetail.id}
+                        onClick={() => void handleRelyOnService(serviceDetail.id)}
+                        type="button"
+                      >
+                        {followedServiceActionId === serviceDetail.id ? 'A guardar...' : 'Avisar-me se este serviço fechar'}
+                      </button>
+                    )}
+                    {followedServiceMessage ? (
+                      <p className="mt-3 font-semibold text-emerald-950" role="status">{followedServiceMessage}</p>
+                    ) : null}
+                    {followedServiceError ? (
+                      <p className="mt-3 font-semibold text-red-950" role="alert">{followedServiceError}</p>
+                    ) : null}
+                  </div>
+                  <CommunityReportForm key={serviceDetail.id} service={serviceDetail} onReported={showUpdatedService} />
+                </>
               ) : null}
             </article>
           ) : null}
@@ -5103,51 +5313,48 @@ export default function App() {
                       {TYPE_LABELS[service.type] ?? service.type} · {service.coarseLocation}
                     </p>
                   </div>
-                  <StatusBadge service={service} />
+                  <div className="flex flex-col items-start gap-2 sm:items-end">
+                    <StatusBadge service={service} />
+                    <SourceBadge verified={service.verified} />
+                  </div>
                 </div>
 
                 <ExpiredWarning service={service} />
 
-                <dl className="mt-4 grid gap-2 sm:grid-cols-2">
-                  <div>
-                    <dt className="font-semibold">Horário</dt>
-                    <dd><OperatingHours service={service} /></dd>
-                  </div>
-                  {service.accessibilityTags?.length ? (
+                <ProviderInformation service={service} heading="h4">
+                  <dl className="mt-2 grid gap-2 sm:grid-cols-2">
                     <div>
-                      <dt className="font-semibold">Acessibilidade indicada</dt>
-                      <dd>{service.accessibilityTags.map((tag) => ACCESSIBILITY_TAG_LABELS[tag] ?? tag).join(', ')}</dd>
+                      <dt className="font-semibold">Horário</dt>
+                      <dd><OperatingHours service={service} /></dd>
                     </div>
-                  ) : null}
-                  {service.officialNotice ? (
+                    {service.accessibilityTags?.length ? (
+                      <div>
+                        <dt className="font-semibold">Acessibilidade indicada</dt>
+                        <dd>{service.accessibilityTags.map((tag) => ACCESSIBILITY_TAG_LABELS[tag] ?? tag).join(', ')}</dd>
+                      </div>
+                    ) : null}
+                    {service.officialNotice ? (
+                      <div>
+                        <dt className="font-semibold">Aviso oficial</dt>
+                        <dd>{service.officialNotice}</dd>
+                      </div>
+                    ) : null}
                     <div>
-                      <dt className="font-semibold">Aviso oficial</dt>
-                      <dd>{service.officialNotice}</dd>
+                      <dt className="font-semibold">Última atualização</dt>
+                      <dd>{formatDate(service.lastUpdated)}</dd>
                     </div>
-                  ) : null}
-                  <div>
-                    <dt className="font-semibold">Última atualização</dt>
-                    <dd>{formatDate(service.lastUpdated)}</dd>
-                  </div>
-                  <div>
-                    <dt className="font-semibold">Fonte</dt>
-                    <dd>{service.source ?? 'Diretório de serviços da plataforma'}</dd>
-                  </div>
-                </dl>
+                    <div>
+                      <dt className="font-semibold">Fonte</dt>
+                      <dd>{service.source ?? 'Diretório de serviços da plataforma'}</dd>
+                    </div>
+                  </dl>
 
-                <OrganisationPublicDetails service={service} />
+                  <OrganisationPublicDetails service={service} />
+                </ProviderInformation>
+
+                <CommunityReports service={service} heading="h4" />
 
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                  <span
-                    className={`rounded-lg border-2 px-3 py-1 text-sm font-bold ${
-                      service.verified
-                        ? 'border-emerald-700 bg-emerald-50 text-emerald-950'
-                        : 'border-amber-700 bg-amber-50 text-amber-950'
-                    }`}
-                  >
-                    {service.verified ? 'Estado Oficial' : 'Fonte comunitária (não verificada)'}
-                  </span>
-
                   <button
                     className="inline-flex min-h-12 items-center justify-center rounded-xl border-2 border-sky-800 px-6 py-3 text-lg font-bold text-sky-900 hover:bg-sky-50"
                     type="button"

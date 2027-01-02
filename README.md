@@ -179,6 +179,35 @@ curl -X DELETE "http://localhost:8080/api/v1/services/$SERVICE_ID/provider-infor
 - Removals and corrections are recorded in the audit history (US25). Removing something that is not
   published changes and records nothing.
 
+## Report a problem with a service (US28)
+
+Signed-in caregivers can warn others from the service details page, for example that a service is
+closed today:
+
+```bash
+curl -X POST "http://localhost:8080/api/v1/services/$SERVICE_ID/community-reports" \
+  -H "Authorization: Bearer $CAREGIVER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"category":"CLOSED"}'
+```
+
+- `category` accepts `CLOSED`, `DIFFERENT_HOURS`, `NO_ANSWER` and `NO_CAPACITY`. There is no free text, so
+  no health or personal details can be sent.
+- Each caregiver has one report per service; a new one replaces it.
+- Service responses list recent reports in `communityReports`, as a count and last date per category.
+  They never identify who reported, and never change the official status or its last update.
+- The assistant does not use these reports, because its answers come only from verified data.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `COMMUNITY_REPORT_VALIDITY` | `24h` | How long a report is shown (e.g. `12h`, `2d`). |
+
+### Official information and community reports (US29)
+
+The search results and service details show provider information and caregiver reports in separate,
+titled sections. Reports are marked "Não oficial". The label next to the status says "Estado Oficial"
+for verified organisations and "Fonte não verificada" for the others.
+
 ## Plain-language service navigation (US06)
 
 The Support Assistant Service accepts a caregiver's question in plain language and translates it
@@ -477,6 +506,10 @@ Without a matching email, the contact is still notified but cannot answer in the
 There is no sign-up yet, for any role. For local demos, the migrations create `rui@example.com` as a
 support member, with the same demo password as the other demo accounts.
 
+After a contact declines a request, the caregiver can choose **"Pedir a outro contacto"** on the
+dashboard. This creates a separate request with the same task, zone and time, while keeping the
+declined request in the history. The contact who declined is excluded from that choice.
+
 ## Cancel and expire support requests (US50)
 
 Caregivers can cancel requests from the dashboard (`#/inicio`, **"Os meus pedidos de apoio" → "Cancelar pedido"**)
@@ -560,7 +593,7 @@ Users with the `VOLUNTEER` role can manage their own volunteer profile:
 - `GET /api/v1/volunteers/{id}` and `PATCH /api/v1/volunteers/{id}` return or update the profile only for its owner (`403 Forbidden` for any other volunteer or role, `401 Unauthorized` when unauthenticated).
 - `district` must come from the closed list of Portugal's 18 districts + 2 autonomous regions (`District` enum), `supportTypes` from coarse non-medical tags (`VolunteerSupportType` enum: `COMPANIONSHIP`, `TRANSPORT`, `SHOPPING`, `PHARMACY_PICKUP`, `MEAL_PREPARATION`, `OTHER_NON_MEDICAL`), and `notificationsEnabled` toggles eligibility for new requests.
 - `vettingStatus` defaults to `PENDING` (see draft **ADR-014** in `docs/geral.md`) and cannot be supplied by the client. Volunteers are eligible for requests only when `vettingStatus == APPROVED` and `notificationsEnabled == true`.
-- Migration `V23__volunteer_profile.sql` follows `V22__removable_emergency_contacts.sql` and seeds demo account `ines@example.com` (`VOLUNTEER`, same demo password as the other demo accounts). Flyway migration `V24__support_request_cancel_expire.sql` adds the US50 outbox kind and expiry indexes; `V25__volunteer_support_requests.sql` adds volunteer request support; `V26__service_closure_notifications.sql` adds the US32 relied-services table and closure outbox columns; `V27__support_request_batches.sql` groups requests sent to multiple contacts.
+- Migration `V23__volunteer_profile.sql` follows `V22__removable_emergency_contacts.sql` and seeds demo account `ines@example.com` (`VOLUNTEER`, same demo password as the other demo accounts). Flyway migration `V24__support_request_cancel_expire.sql` adds the US50 outbox kind and expiry indexes; `V25__volunteer_support_requests.sql` adds volunteer request support; `V26__service_closure_notifications.sql` adds the US32 relied-services table and closure outbox columns; `V27__community_reports.sql` adds the US28 community reports table; `V28__support_request_batches.sql` groups requests sent to multiple contacts.
 
 ## Request support from volunteers (US46)
 
