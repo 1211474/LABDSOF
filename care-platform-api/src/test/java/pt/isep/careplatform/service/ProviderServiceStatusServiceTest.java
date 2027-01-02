@@ -46,6 +46,7 @@ class ProviderServiceStatusServiceTest {
     private SupportService supportService;
     private ProviderServiceStatusService service;
     private final ServiceAuditRecorder auditRecorder = mock(ServiceAuditRecorder.class);
+    private final ServiceClosureService serviceClosureService = mock(ServiceClosureService.class);
 
     @BeforeEach
     void setUp() {
@@ -63,7 +64,7 @@ class ProviderServiceStatusServiceTest {
         Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
         service = new ProviderServiceStatusService(
                 users, services, new ServiceResponseMapper(clock, Duration.ofDays(30)),
-                auditRecorder, clock);
+                auditRecorder, serviceClosureService, clock);
     }
 
     @Test
@@ -100,6 +101,20 @@ class ProviderServiceStatusServiceTest {
 
         assertEquals(ServiceStatus.OPEN, supportService.getCurrentStatus());
         assertNull(supportService.getValidUntil());
+    }
+
+    @Test
+    void notifiesCaregiversWithThePreviousStatusWhenAStatusUpdateClosesAService() {
+        update(NOW.plusSeconds(1));
+
+        verify(serviceClosureService).notifyRelyingCaregiversIfClosed(supportService, ServiceStatus.OPEN);
+    }
+
+    @Test
+    void withdrawingPublishedFieldsNeverTriggersAClosureNotification() {
+        remove(RemovableServiceField.STATUS);
+
+        verifyNoInteractions(serviceClosureService);
     }
 
     @Test

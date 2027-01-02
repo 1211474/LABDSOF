@@ -18,11 +18,12 @@ Help informal caregivers quickly find a reliable local service alternative and c
 
 ## Asynchronous Notifications (no message broker)
 
-Notifications to a caregiver's backup contact after a support request is created use a **transactional outbox** pattern instead of a message broker:
-- An outbox row is written in the Care Platform API's database in the *same transaction* as the support request itself.
+Notifications to a caregiver's backup contact after a support request is created, and closure alerts to caregivers who follow a service (US32), use a **transactional outbox** pattern instead of a message broker:
+- An outbox row is written in the Care Platform API's database in the *same transaction* as the support request, status update or cancellation it belongs to.
 - A background process polls/consumes pending outbox rows and performs the actual delivery.
 - Retries are bounded (not indefinite) on delivery failure.
 - Delivery is idempotent — retries or redeliveries must never produce duplicate notifications.
+- Closure alerts (`kind = SERVICE_CLOSURE`) have no `support_request_id`; they reference a service and caregiver and never change any support request state.
 
 See `.claude/rules/outbox-notifications.md` for implementation rules. The current `NotificationDeliveryGateway` implementation only writes to an internal idempotency ledger; no real SMS/email/push is sent yet.
 

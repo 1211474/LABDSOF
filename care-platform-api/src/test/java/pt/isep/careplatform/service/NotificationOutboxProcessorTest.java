@@ -10,8 +10,12 @@ import pt.isep.careplatform.entity.Caregiver;
 import pt.isep.careplatform.entity.EmergencyContact;
 import pt.isep.careplatform.entity.NotificationKind;
 import pt.isep.careplatform.entity.NotificationOutbox;
+import pt.isep.careplatform.entity.Organisation;
 import pt.isep.careplatform.entity.OutboxStatus;
+import pt.isep.careplatform.entity.ServiceStatus;
+import pt.isep.careplatform.entity.ServiceType;
 import pt.isep.careplatform.entity.SupportRequest;
+import pt.isep.careplatform.entity.SupportService;
 import pt.isep.careplatform.entity.SupportRequestStatus;
 import pt.isep.careplatform.entity.SupportTaskCategory;
 import pt.isep.careplatform.entity.User;
@@ -49,6 +53,7 @@ class NotificationOutboxProcessorTest {
     private NotificationOutboxProcessor processor;
     private NotificationOutbox outbox;
     private SupportRequest request;
+    private Caregiver caregiver;
 
     @BeforeEach
     void setUp() {
@@ -57,7 +62,7 @@ class NotificationOutboxProcessorTest {
         processor = new NotificationOutboxProcessor(outboxRepository, gateway, properties, clock);
 
         User user = new User("ana@example.com", "hash", UserRole.CAREGIVER);
-        Caregiver caregiver = new Caregiver(user, "Ana", "+351910000001", "Boavista");
+        caregiver = new Caregiver(user, "Ana", "+351910000001", "Boavista");
         EmergencyContact contact = new EmergencyContact(caregiver, "João", "+351910000002", "Irmão");
         request = new SupportRequest(
                 caregiver,
@@ -209,6 +214,62 @@ class NotificationOutboxProcessorTest {
 
         assertThat(cancellation.getStatus()).isEqualTo(OutboxStatus.PERMANENTLY_FAILED);
         assertThat(request.getStatus()).isEqualTo(SupportRequestStatus.CREATED);
+    }
+
+    @Test
+    void serviceClosureRowsDeliverWithoutTouchingAnySupportRequest() {
+        SupportService service = new SupportService(
+                new Organisation("Pharmacy", true), "Farmácia Central", ServiceType.PHARMACY, "Boavista",
+                "09:00 - 18:00", ServiceStatus.CLOSED, "+351220000000");
+        NotificationOutbox closure = NotificationOutbox.serviceClosure(
+                service,
+                caregiver,
+                UUID.fromString("44444444-4444-4444-4444-444444444444"),
+                "+351910000001",
+                "O serviço Farmácia Central em Boavista encerrou.",
+                clock.instant()
+        );
+        when(outboxRepository.findByStatusAndNextAttemptAtLessThanEqual(any(), any()))
+                .thenReturn(List.of(closure));
+
+        processor.processDue();
+
+        assertThat(closure.getStatus()).isEqualTo(OutboxStatus.SENT);
+        assertThat(closure.getAttempts()).isEqualTo(1);
+        assertThat(closure.getKind()).isEqualTo(NotificationKind.SERVICE_CLOSURE);
+        assertThat(closure.getSupportRequest()).isNull();
+        assertThat(request.getStatus()).isEqualTo(SupportRequestStatus.CREATED);
+        verify(gateway).deliver(closure.getDeliveryKey(), closure.getDestination(), closure.getMessage());
+    }
+
+    @Test
+    void permanentFailureOfServiceClosureRowStopsAfterBoundedAttempts() {
+        doThrow(new NotificationDeliveryException("provider down"))
+                .when(gateway)
+                .deliver(any(), any(), any());
+        SupportService service = new SupportService(
+                new Organisation("Pharmacy", true), "Farmácia Central", ServiceType.PHARMACY, "Boavista",
+                "09:00 - 18:00", ServiceStatus.CLOSED, "+351220000000");
+        NotificationOutbox closure = NotificationOutbox.serviceClosure(
+                service,
+                caregiver,
+                UUID.fromString("55555555-5555-5555-5555-555555555555"),
+                "+351910000001",
+                "O serviço Farmácia Central em Boavista encerrou.",
+                clock.instant()
+        );
+        when(outboxRepository.findByStatusAndNextAttemptAtLessThanEqual(any(), any()))
+                .thenReturn(List.of(closure));
+
+        for (int attempt = 0; attempt < 3; attempt++) {
+            processor.processDue();
+            clock.setInstant(closure.getNextAttemptAt());
+        }
+
+        assertThat(closure.getStatus()).isEqualTo(OutboxStatus.PERMANENTLY_FAILED);
+        assertThat(closure.getAttempts()).isEqualTo(3);
+        assertThat(request.getStatus()).isEqualTo(SupportRequestStatus.CREATED);
+        verify(gateway, times(3)).deliver(any(), any(), any());
     }
 
     private static final class MutableClock extends Clock {

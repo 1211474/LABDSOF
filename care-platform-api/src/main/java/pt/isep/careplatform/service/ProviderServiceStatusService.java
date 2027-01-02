@@ -31,6 +31,7 @@ public class ProviderServiceStatusService {
     private final SupportServiceRepository supportServiceRepository;
     private final ServiceResponseMapper responseMapper;
     private final ServiceAuditRecorder auditRecorder;
+    private final ServiceClosureService serviceClosureService;
     private final Clock clock;
 
     public ProviderServiceStatusService(
@@ -38,12 +39,14 @@ public class ProviderServiceStatusService {
             SupportServiceRepository supportServiceRepository,
             ServiceResponseMapper responseMapper,
             ServiceAuditRecorder auditRecorder,
+            ServiceClosureService serviceClosureService,
             Clock clock
     ) {
         this.userRepository = userRepository;
         this.supportServiceRepository = supportServiceRepository;
         this.responseMapper = responseMapper;
         this.auditRecorder = auditRecorder;
+        this.serviceClosureService = serviceClosureService;
         this.clock = clock;
     }
 
@@ -65,6 +68,7 @@ public class ProviderServiceStatusService {
         SupportService supportService = getOwnedServiceForUpdate(provider, serviceId);
 
         var before = ServiceAuditRecorder.Snapshot.of(supportService);
+        ServiceStatus previousStatus = supportService.getCurrentStatus();
         Instant validUntil = requireFutureValidity(request.validUntil());
         String operatingHours = request.operatingHours() == null
                 ? supportService.getOperatingHours()
@@ -80,6 +84,7 @@ public class ProviderServiceStatusService {
             supportService.updateContactPhone(request.contactPhone().trim());
         }
         auditRecorder.record(provider, serviceId, before, ServiceAuditRecorder.Snapshot.of(supportService));
+        serviceClosureService.notifyRelyingCaregiversIfClosed(supportService, previousStatus);
         return responseMapper.toResponse(supportService);
     }
 

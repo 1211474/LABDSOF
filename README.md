@@ -511,6 +511,36 @@ Flyway migration `V24__support_request_cancel_expire.sql` adds `notification_out
 | `SUPPORT_REQUEST_EXPIRY_WORKER_ENABLED` | `true` | Enables the scheduled request-expiry job. |
 | `SUPPORT_REQUEST_EXPIRY_POLL_MS` | `60000` | Delay between expiry checks (milliseconds). |
 
+## Service closure notifications (US32)
+
+Caregivers can mark the services they rely on (`GET`/`PUT`/`DELETE /api/v1/caregivers/me/relied-services[/{serviceId}]`)
+and receive an alert when one of them closes:
+
+- All endpoints require the `CAREGIVER` role (`401` unauthenticated, `403` other roles or a user without a
+  caregiver profile). Following a service is idempotent and returns the service with only public/operational
+  fields (`serviceId`, `name`, `type`, `coarseLocation`, `currentStatus`, `contactPhone`, `verified`,
+  `officialNotice`, `lastUpdated`, `validUntil`, `expired`, `reliedSince`); unknown services return `404`.
+- Unfollowing is idempotent and returns `204`. It also cancels any still-`PENDING` closure alerts for that
+  caregiver and service; already delivered or permanently failed alerts stay in the history.
+- When a provider updates a service from a non-closed state to `CLOSED` or `TEMPORARILY_CLOSED`, the same
+  transaction enqueues one `SERVICE_CLOSURE` row per relying caregiver — after the audit record, so a failed
+  audit update rolls back the alerts too. Repeating the same closed state does not notify again, while reopening
+  and closing again starts a new episode with a new deterministic `delivery_key`. The outbox processor delivers
+  with the existing bounded retries and idempotency; these rows have no `support_request_id` and never touch any
+  support request's state.
+- `GET /api/v1/caregivers/me/closure-notifications` lists the caregiver's closure alerts (`SERVICE_CLOSURE`, not
+  cancelled), newest first, including the notification delivery status. The alert message is pt-PT and contains
+  only the service name, coarse location and closed/temporarily closed wording; it never exposes caregiver names,
+  phone numbers or emails.
+- Dashboard (`#/inicio`) sections **"Alertas de fecho"** and **"Serviços que acompanho"** show alerts and
+  followed services, with **"Procurar alternativa"** (opens the public search filtered by the service type and
+  coarse location, status `OPEN`), **"Ver detalhes"**, **"Ligar"** and **"Deixar de acompanhar"**. Service
+  details offer **"Avisar-me se este serviço fechar"** / **"Deixar de acompanhar"**.
+
+Flyway migration `V26__service_closure_notifications.sql` makes `notification_outbox.support_request_id`
+nullable, adds `service_id`/`caregiver_id` and the recipient check constraint, and creates
+`caregiver_relied_services` with its unique `(caregiver_id, service_id)` link.
+
 A request without a recipient contact (a volunteer request, or one whose contact was removed) is
 cancelled without a cancellation notification.
 
@@ -523,7 +553,7 @@ Users with the `VOLUNTEER` role can manage their own volunteer profile:
 - `GET /api/v1/volunteers/{id}` and `PATCH /api/v1/volunteers/{id}` return or update the profile only for its owner (`403 Forbidden` for any other volunteer or role, `401 Unauthorized` when unauthenticated).
 - `district` must come from the closed list of Portugal's 18 districts + 2 autonomous regions (`District` enum), `supportTypes` from coarse non-medical tags (`VolunteerSupportType` enum: `COMPANIONSHIP`, `TRANSPORT`, `SHOPPING`, `PHARMACY_PICKUP`, `MEAL_PREPARATION`, `OTHER_NON_MEDICAL`), and `notificationsEnabled` toggles eligibility for new requests.
 - `vettingStatus` defaults to `PENDING` (see draft **ADR-014** in `docs/geral.md`) and cannot be supplied by the client. Volunteers are eligible for requests only when `vettingStatus == APPROVED` and `notificationsEnabled == true`.
-- Migration `V23__volunteer_profile.sql` follows `V22__removable_emergency_contacts.sql` and seeds demo account `ines@example.com` (`VOLUNTEER`, same demo password as the other demo accounts). Flyway migration `V24__support_request_cancel_expire.sql` adds the US50 outbox kind and expiry indexes.
+- Migration `V23__volunteer_profile.sql` follows `V22__removable_emergency_contacts.sql` and seeds demo account `ines@example.com` (`VOLUNTEER`, same demo password as the other demo accounts). Flyway migration `V24__support_request_cancel_expire.sql` adds the US50 outbox kind and expiry indexes; `V25__volunteer_support_requests.sql` adds volunteer request support; `V26__service_closure_notifications.sql` adds the US32 relied-services table and closure outbox columns.
 
 ## Request support from volunteers (US46)
 
