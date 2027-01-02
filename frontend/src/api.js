@@ -187,6 +187,19 @@ export function fetchVolunteerProfile() {
   return profileRequest(apiUrl('/api/v1/volunteers/me'))
 }
 
+export async function fetchVolunteerInbox() {
+  const response = await fetch(apiUrl('/api/v1/volunteers/me/inbox'), {
+    headers: authenticatedHeaders()
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    const error = new Error(body.detail || 'Não foi possível carregar os pedidos disponíveis.')
+    error.status = response.status
+    throw error
+  }
+  return body
+}
+
 export function createVolunteerProfile(profile) {
   return profileRequest(apiUrl('/api/v1/volunteers'), {
     method: 'POST',

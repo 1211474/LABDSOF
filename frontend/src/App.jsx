@@ -29,6 +29,7 @@ import {
   removeCareRecipient,
   removeEmergencyContact,
   revokeProfileAccess,
+  fetchVolunteerInbox,
   fetchVolunteerProfile,
   removeProviderServiceInformation,
   setOrganisationVerification,
@@ -115,6 +116,8 @@ const VOLUNTEER_SUPPORT_TYPES = [
   ['MEAL_PREPARATION', 'Preparação de refeições'],
   ['OTHER_NON_MEDICAL', 'Outro apoio não médico']
 ]
+
+const VOLUNTEER_SUPPORT_TYPE_LABELS = Object.fromEntries(VOLUNTEER_SUPPORT_TYPES)
 
 const VOLUNTEER_VETTING_LABELS = {
   PENDING: 'Validação pendente',
@@ -1336,7 +1339,7 @@ function SharedProfile({ caregiverId, onClose }) {
   )
 }
 
-function VolunteerProfilePanel() {
+function VolunteerProfilePanel({ onSaved }) {
   const [profile, setProfile] = useState(null)
   const [district, setDistrict] = useState('PORTO')
   const [supportTypes, setSupportTypes] = useState([])
@@ -1407,6 +1410,7 @@ function VolunteerProfilePanel() {
           ? 'Perfil de voluntário guardado com notificações ativas.'
           : 'Perfil de voluntário guardado. As notificações estão desativadas e não receberá novos pedidos.'
       )
+      onSaved?.(saved)
     } catch (saveError) {
       if (saveError.status === 403) {
         setError('Não tem permissão para editar este perfil de voluntário.')
@@ -1502,6 +1506,94 @@ function VolunteerProfilePanel() {
         </button>
       </form>
     </section>
+  )
+}
+
+function VolunteerInboxPanel({ refreshToken }) {
+  const [inbox, setInbox] = useState(null)
+  const [status, setStatus] = useState('loading')
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    async function load() {
+      setStatus('loading')
+      setError('')
+      try {
+        const data = await fetchVolunteerInbox()
+        if (!active) return
+        setInbox({
+          newRequests: data.newRequests ?? 0,
+          requests: data.requests ?? []
+        })
+        setStatus('ready')
+      } catch (loadError) {
+        if (!active) return
+        if (loadError.status === 403) {
+          setError('Não tem permissão para ver os pedidos de voluntários.')
+        } else {
+          setError('Não foi possível carregar os pedidos disponíveis.')
+        }
+        setStatus('error')
+      }
+    }
+    void load()
+    return () => {
+      active = false
+    }
+  }, [refreshToken])
+
+  return (
+    <section className="mb-8 rounded-2xl border-2 border-sky-800 bg-sky-50 p-5" aria-labelledby="volunteer-inbox-title">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="volunteer-inbox-title" className="text-2xl font-bold">Pedidos de apoio disponíveis</h2>
+        {status === 'ready' ? (
+          <span
+            className="rounded-lg border-2 border-sky-800 bg-white px-3 py-1 font-bold text-sky-950"
+            data-testid="volunteer-inbox-counter"
+          >
+            {inbox.newRequests === 1 ? '1 pedido novo' : `${inbox.newRequests} pedidos novos`}
+          </span>
+        ) : null}
+      </div>
+
+      {status === 'loading' ? (
+        <p className="mt-4" role="status">A carregar pedidos disponíveis...</p>
+      ) : null}
+      {status === 'error' ? (
+        <p className="mt-4 font-semibold text-red-950" role="alert">{error}</p>
+      ) : null}
+      {status === 'ready' && inbox.requests.length === 0 ? (
+        <p className="mt-4 text-slate-800">
+          De momento não há pedidos disponíveis para o seu distrito e tipos de apoio.
+        </p>
+      ) : null}
+      {status === 'ready' && inbox.requests.length > 0 ? (
+        <ul className="mt-4 space-y-3">
+          {inbox.requests.map((request) => (
+            <li className="rounded-xl border-2 border-sky-200 bg-white p-3" key={request.id}>
+              <p className="font-bold">
+                Tipo de apoio: {VOLUNTEER_SUPPORT_TYPE_LABELS[request.supportType] ?? request.supportType}
+              </p>
+              <p className="mt-1">Distrito: {request.districtLabel ?? request.district}</p>
+              <p className="mt-1">
+                Data e hora: {formatRequestDate(request.neededAt)}
+              </p>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  )
+}
+
+function VolunteerArea() {
+  const [refreshToken, setRefreshToken] = useState(0)
+  return (
+    <>
+      <VolunteerProfilePanel onSaved={() => setRefreshToken((current) => current + 1)} />
+      <VolunteerInboxPanel refreshToken={refreshToken} />
+    </>
   )
 }
 
@@ -3674,7 +3766,7 @@ export default function App() {
             title="Perfil de voluntário"
             description="Defina o seu distrito, os tipos de apoio que pode prestar e se quer receber notificações."
           />
-          <VolunteerProfilePanel />
+          <VolunteerArea />
         </>
       ) : (
         <AccessPrompt name="network" title="Perfil de voluntário" />
