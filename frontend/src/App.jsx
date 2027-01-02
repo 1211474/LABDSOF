@@ -8,13 +8,16 @@ import {
   cancelSupportRequest,
   createCaregiverProfile,
   createSupportRequest,
+  createVolunteerSupportRequest,
   fetchAccessGrants,
   createVolunteerProfile,
   fetchCaregiverProfile,
   fetchAdminOrganisations,
   fetchAdminProviders,
   fetchAssignedSupportRequests,
+  fetchClosureNotifications,
   fetchCurrentUser,
+  fetchReliedServices,
   fetchServiceAudit,
   fetchServiceDetails,
   fetchSupportRequest,
@@ -25,6 +28,8 @@ import {
   fetchSupportRequests,
   grantProfileAccess,
   login,
+  relyOnService,
+  unrelyOnService,
   removeCareRecipient,
   removeEmergencyContact,
   revokeProfileAccess,
@@ -146,6 +151,7 @@ const SUPPORT_TASK_CATEGORIES = [
   ['MEAL_PREPARATION', 'Preparação de refeições'],
   ['COMPANIONSHIP', 'Fazer companhia'],
   ['TRANSPORT', 'Transporte'],
+  ['SHOPPING', 'Compras'],
   ['OTHER_NON_MEDICAL', 'Outra tarefa não médica']
 ]
 
@@ -154,6 +160,7 @@ const SUPPORT_TASK_CATEGORY_LABELS = SUPPORT_TASK_LABELS
 
 const SUPPORT_REQUEST_STATUS_LABELS = {
   CREATED: 'Pedido criado',
+  OPEN: 'Aberto',
   NOTIFIED: 'Contacto notificado',
   NOTIFICATION_FAILED: 'Notificação não enviada',
   ACCEPTED: 'Aceite',
@@ -164,6 +171,7 @@ const SUPPORT_REQUEST_STATUS_LABELS = {
 
 const CANCELLABLE_SUPPORT_REQUEST_STATUSES = [
   'CREATED',
+  'OPEN',
   'NOTIFIED',
   'NOTIFICATION_FAILED',
   'ACCEPTED'
@@ -707,7 +715,35 @@ function CareIllustration() {
 const FIELD_CLASS = 'mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg'
 const PRIMARY_BUTTON_CLASS = 'min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 disabled:opacity-60'
 const SECONDARY_BUTTON_CLASS = 'min-h-12 rounded-xl border-2 border-slate-600 bg-white px-5 py-2 font-bold hover:bg-slate-100 disabled:opacity-60'
+// One column below 768px. Flex, not grid: a sticky grid item could not leave its own row.
+const FORM_COLUMNS_CLASS = 'flex flex-col gap-4 md:grid md:grid-cols-2'
+// Below 768px, keeps the submit button of a long form on screen, above the on-screen keyboard (see useKeyboardInset).
+// It must be a direct child of the form, and the form must be in a section with p-5.
+const SUBMIT_BAR_CLASS = 'submit-bar flex flex-wrap gap-3 max-md:sticky max-md:bottom-[var(--keyboard-inset,0px)] max-md:z-10 max-md:-mx-5 max-md:border-t-2 max-md:px-5 max-md:py-3 max-md:[&>button]:flex-1 max-md:[&>button]:px-3'
 const REMOVE_BUTTON_CLASS = 'min-h-12 rounded-xl border-2 border-red-700 bg-white px-5 py-2 font-bold text-red-900 disabled:opacity-60'
+
+// Android shrinks the page when the keyboard opens (interactive-widget in index.html). iOS only covers it,
+// so the covered height is published for the elements pinned to the bottom.
+function useKeyboardInset() {
+  useEffect(() => {
+    const viewport = window.visualViewport
+    if (!viewport) return undefined
+    const root = document.documentElement
+    const update = () => {
+      // Zooming in also shrinks the visual viewport, without any keyboard.
+      const covered = viewport.scale > 1 ? 0 : root.clientHeight - viewport.height - viewport.offsetTop
+      root.style.setProperty('--keyboard-inset', `${Math.max(0, Math.round(covered))}px`)
+    }
+    update()
+    viewport.addEventListener('resize', update)
+    viewport.addEventListener('scroll', update)
+    return () => {
+      viewport.removeEventListener('resize', update)
+      viewport.removeEventListener('scroll', update)
+      root.style.removeProperty('--keyboard-inset')
+    }
+  }, [])
+}
 
 function Feedback({ value }) {
   if (!value) return null
@@ -1293,7 +1329,7 @@ function SharedProfile({ caregiverId, onClose }) {
 
       <form className="mt-6 border-t-2 border-sky-200 pt-5" onSubmit={handleProfileSave} aria-labelledby="shared-details-title">
         <h3 id="shared-details-title" className="text-xl font-bold">Dados do perfil</h3>
-        <div className="mt-3 grid gap-4 sm:grid-cols-2">
+        <div className={`mt-3 ${FORM_COLUMNS_CLASS}`}>
           <label>
             <span className="block font-semibold">Nome de apresentação</span>
             <input className={FIELD_CLASS} name="displayName" defaultValue={profile.displayName} maxLength={120} required />
@@ -1308,7 +1344,9 @@ function SharedProfile({ caregiverId, onClose }) {
             <span className="mt-1 block text-sm text-slate-700">Indique apenas bairro ou paróquia, não a morada.</span>
           </label>
         </div>
-        <button className={`mt-4 ${PRIMARY_BUTTON_CLASS}`} type="submit" disabled={saving}>Guardar perfil</button>
+        <div className={`mt-4 ${SUBMIT_BAR_CLASS} border-sky-200 bg-sky-50`}>
+          <button className={PRIMARY_BUTTON_CLASS} type="submit" disabled={saving}>Guardar perfil</button>
+        </div>
         <Feedback value={feedback.profile} />
       </form>
 
@@ -1348,7 +1386,7 @@ function SharedProfile({ caregiverId, onClose }) {
           </label>
           <fieldset className="mt-3">
             <legend className="font-semibold">Necessidades de acessibilidade</legend>
-            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <div className="mt-2 grid gap-2 md:grid-cols-2">
               {ACCESSIBILITY_TAGS.map(([tag, label]) => (
                 <label key={tag} className="flex min-h-12 items-center gap-3 rounded-xl border-2 border-slate-400 bg-white px-4 py-2">
                   <input
@@ -1363,7 +1401,7 @@ function SharedProfile({ caregiverId, onClose }) {
               ))}
             </div>
           </fieldset>
-          <div className="mt-4 flex flex-wrap gap-3">
+          <div className={`mt-4 ${SUBMIT_BAR_CLASS} border-sky-200 bg-sky-50`}>
             <button className={PRIMARY_BUTTON_CLASS} type="submit" disabled={saving}>
               {recipient ? 'Guardar pessoa' : 'Adicionar pessoa'}
             </button>
@@ -1410,7 +1448,7 @@ function SharedProfile({ caregiverId, onClose }) {
           <h4 id="shared-contact-title" className="text-lg font-bold">
             {contact ? `Editar ${contact.displayName}` : 'Adicionar contacto de emergência'}
           </h4>
-          <div className="mt-2 grid gap-4 sm:grid-cols-2">
+          <div className={`mt-2 ${FORM_COLUMNS_CLASS}`}>
             <label>
               <span className="block font-semibold">Nome do contacto</span>
               <input className={FIELD_CLASS} name="displayName" defaultValue={contact?.displayName ?? ''} maxLength={120} required />
@@ -1419,19 +1457,19 @@ function SharedProfile({ caregiverId, onClose }) {
               <span className="block font-semibold">Telefone do contacto</span>
               <input className={FIELD_CLASS} name="phoneNumber" type="tel" defaultValue={contact?.phoneNumber ?? ''} maxLength={40} required />
             </label>
-            <label className="sm:col-span-2">
+            <label className="md:col-span-2">
               <span className="block font-semibold">Relação (opcional)</span>
               <input className={FIELD_CLASS} name="relationship" defaultValue={contact?.relationship ?? ''} placeholder="Ex.: Filha, vizinho" maxLength={60} />
             </label>
-            <label className="sm:col-span-2">
+            <label className="md:col-span-2">
               <span className="block font-semibold">Email (opcional)</span>
               <input className={FIELD_CLASS} name="email" type="email" defaultValue={contact?.email ?? ''} maxLength={320} aria-describedby="shared-contact-email-hint" />
             </label>
-            <p id="shared-contact-email-hint" className="text-sm text-slate-700 sm:col-span-2">
+            <p id="shared-contact-email-hint" className="text-sm text-slate-700 md:col-span-2">
               Use o email da conta desta pessoa no CareBnB para que ela possa aceitar ou recusar os pedidos.
             </p>
           </div>
-          <div className="mt-4 flex flex-wrap gap-3">
+          <div className={`mt-4 ${SUBMIT_BAR_CLASS} border-sky-200 bg-sky-50`}>
             <button className={PRIMARY_BUTTON_CLASS} type="submit" disabled={saving}>
               {contact ? 'Guardar contacto' : 'Adicionar contacto'}
             </button>
@@ -1612,6 +1650,128 @@ function VolunteerProfilePanel() {
         </button>
       </form>
     </section>
+  )
+}
+
+function volunteerRequestErrorMessage(status) {
+  if (status === 409) {
+    return 'Atingiu o limite de 3 pedidos abertos a voluntários. Cancele um em «Os meus pedidos de apoio» ou aguarde que expire antes de criar outro.'
+  }
+  if (status === 400) return 'Confirme o distrito, o tipo de apoio, a data e hora (no futuro) e a nota.'
+  if (status === 401 || status === 403) {
+    return 'A sua sessão não permite criar este pedido. Inicie sessão novamente como cuidador.'
+  }
+  return 'Não foi possível criar o pedido a voluntários. Tente novamente.'
+}
+
+function VolunteerSupportRequestForm({ onCreated }) {
+  const [district, setDistrict] = useState('')
+  const [supportType, setSupportType] = useState('')
+  const [neededAt, setNeededAt] = useState('')
+  const [note, setNote] = useState('')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState('')
+  const [created, setCreated] = useState(false)
+
+  async function handleSubmit(event) {
+    event.preventDefault()
+    setSending(true)
+    setError('')
+    setCreated(false)
+    try {
+      const request = await createVolunteerSupportRequest({
+        district,
+        supportType,
+        neededAt: new Date(neededAt).toISOString(),
+        note: note.trim() || null
+      })
+      onCreated(request)
+      setNeededAt('')
+      setNote('')
+      setCreated(true)
+    } catch (requestError) {
+      setError(volunteerRequestErrorMessage(requestError.status))
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const fieldClass = 'mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg'
+
+  return (
+    <form
+      className="mt-6 border-t-2 border-emerald-200 pt-5"
+      onSubmit={handleSubmit}
+      aria-labelledby="volunteer-request-title"
+    >
+      <h3 id="volunteer-request-title" className="text-xl font-bold">Pedir apoio a voluntários</h3>
+      <p className="mt-2 text-slate-800">
+        Para quando a sua rede habitual não pode ajudar. O pedido fica aberto no distrito escolhido,
+        sem garantia de que haja um voluntário disponível.
+      </p>
+      <p className="mt-3 rounded-xl border-2 border-red-800 bg-red-50 p-3 text-lg font-bold text-red-950">
+        Em caso de emergência ligue 112
+      </p>
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <label>
+          <span className="block font-semibold">Distrito</span>
+          <select className={fieldClass} value={district} onChange={(event) => setDistrict(event.target.value)} required>
+            <option value="" disabled>Selecione um distrito</option>
+            {PORTUGAL_DISTRICTS.map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span className="block font-semibold">Tipo de apoio</span>
+          <select className={fieldClass} value={supportType} onChange={(event) => setSupportType(event.target.value)} required>
+            <option value="" disabled>Selecione um tipo de apoio</option>
+            {VOLUNTEER_SUPPORT_TYPES.map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span className="block font-semibold">Data e hora</span>
+          <input
+            className={fieldClass}
+            type="datetime-local"
+            value={neededAt}
+            onChange={(event) => setNeededAt(event.target.value)}
+            min={formatLocalDateTime(new Date())}
+            required
+          />
+        </label>
+        <div>
+          <label className="block font-semibold" htmlFor="volunteer-request-note">Nota curta (opcional)</label>
+          <textarea
+            className={fieldClass}
+            id="volunteer-request-note"
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            maxLength={200}
+            rows={3}
+            aria-describedby="volunteer-request-note-hint"
+          />
+          <p id="volunteer-request-note-hint" className="mt-1 text-sm text-slate-700">
+            Até 200 caracteres. Não inclua dados de saúde nem dados pessoais (nomes, moradas ou telefones).
+          </p>
+        </div>
+      </div>
+      <button
+        className="mt-4 min-h-12 rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-60"
+        type="submit"
+        disabled={sending}
+      >
+        {sending ? 'A criar pedido...' : 'Criar pedido a voluntários'}
+      </button>
+      {error ? <p className="mt-3 font-semibold text-red-950" role="alert">{error}</p> : null}
+      {created ? (
+        <p className="mt-3 font-semibold text-emerald-950" role="status">
+          Pedido registado e aberto. Pode acompanhá-lo ou cancelá-lo em «Os meus pedidos de apoio», no Acesso rápido.
+        </p>
+      ) : null}
+    </form>
   )
 }
 
@@ -1915,7 +2075,7 @@ function AssistedProfileSetup({ accountEmail, profile, profileStatus, onProfileC
           <p className="mt-2 text-slate-800">
             Estes dados ajudam a apresentar a zona de pesquisa e a identificar o cuidador nos pedidos de apoio.
           </p>
-          <form aria-label="Dados básicos do cuidador" className="mt-4 grid gap-4 sm:grid-cols-2" onSubmit={handleBasicProfileSubmit}>
+          <form aria-label="Dados básicos do cuidador" className={`mt-4 ${FORM_COLUMNS_CLASS}`} onSubmit={handleBasicProfileSubmit}>
             <label>
               <span className="block font-semibold">Nome de apresentação</span>
               <input
@@ -1944,7 +2104,7 @@ function AssistedProfileSetup({ accountEmail, profile, profileStatus, onProfileC
                 required
               />
             </label>
-            <div className="sm:col-span-2">
+            <div className="md:col-span-2">
               <label>
                 <span className="block font-semibold">Zona aproximada</span>
                 <input
@@ -1964,7 +2124,7 @@ function AssistedProfileSetup({ accountEmail, profile, profileStatus, onProfileC
                 Indique apenas bairro ou paróquia, não a morada.
               </p>
             </div>
-            <label className="flex min-h-12 items-start gap-3 rounded-xl border-2 border-emerald-700 bg-white p-3 sm:col-span-2">
+            <label className="flex min-h-12 items-start gap-3 rounded-xl border-2 border-emerald-700 bg-white p-3 md:col-span-2">
               <input
                 className="mt-1 h-6 w-6 shrink-0"
                 type="checkbox"
@@ -1973,7 +2133,7 @@ function AssistedProfileSetup({ accountEmail, profile, profileStatus, onProfileC
               />
               <span className="font-semibold">O cuidador autoriza guardar estes dados na sua conta</span>
             </label>
-            <div className="sm:col-span-2">
+            <div className={`${SUBMIT_BAR_CLASS} border-emerald-200 bg-emerald-50 md:col-span-2`}>
               <button
                 className="min-h-12 rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:opacity-60"
                 type="submit"
@@ -2035,7 +2195,7 @@ function AssistedProfileSetup({ accountEmail, profile, profileStatus, onProfileC
 
           <form aria-label="Adicionar contacto de emergência" className="mt-6 border-t-2 border-emerald-200 pt-5" onSubmit={handleAssistedContactSubmit}>
             <h3 className="text-xl font-bold">Adicionar contacto de emergência</h3>
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <div className={`mt-4 ${FORM_COLUMNS_CLASS}`}>
               <label>
                 <span className="block font-semibold">Nome do contacto</span>
                 <input
@@ -2079,17 +2239,19 @@ function AssistedProfileSetup({ accountEmail, profile, profileStatus, onProfileC
                   maxLength={320}
                 />
               </label>
-              <p id="assisted-contact-email-hint" className="text-sm text-slate-700 sm:col-span-2">
+              <p id="assisted-contact-email-hint" className="text-sm text-slate-700 md:col-span-2">
                 Use o email da conta de rede de apoio desta pessoa no CareBnB para que ela possa aceitar ou recusar os pedidos.
               </p>
             </div>
-            <button
-              className="mt-4 min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 disabled:opacity-60"
-              type="submit"
-              disabled={saving || removingId !== null}
-            >
-              {saving ? 'A guardar...' : 'Adicionar contacto'}
-            </button>
+            <div className={`mt-4 ${SUBMIT_BAR_CLASS} border-emerald-200 bg-emerald-50`}>
+              <button
+                className="min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 disabled:opacity-60"
+                type="submit"
+                disabled={saving || removingId !== null}
+              >
+                {saving ? 'A guardar...' : 'Adicionar contacto'}
+              </button>
+            </div>
           </form>
 
           <div className="mt-6 flex flex-wrap gap-3">
@@ -2178,8 +2340,11 @@ function AssistedProfileSetup({ accountEmail, profile, profileStatus, onProfileC
 }
 
 export default function App() {
+  useKeyboardInset()
   const [authUser, setAuthUser] = useState(null)
   const [activeView, setActiveView] = useState(() => viewFromHash(window.location.hash))
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuButtonRef = useRef(null)
   const [largeText, setLargeText] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -2219,6 +2384,15 @@ export default function App() {
   const [cancellingSupportRequestId, setCancellingSupportRequestId] = useState(null)
   const [supportRequestCancelError, setSupportRequestCancelError] = useState('')
   const [supportRequestCancelMessage, setSupportRequestCancelMessage] = useState('')
+  const [reliedServices, setReliedServices] = useState([])
+  const [reliedServicesStatus, setReliedServicesStatus] = useState('loading')
+  const [reliedServicesError, setReliedServicesError] = useState('')
+  const [followedServiceActionId, setFollowedServiceActionId] = useState(null)
+  const [followedServiceMessage, setFollowedServiceMessage] = useState('')
+  const [followedServiceError, setFollowedServiceError] = useState('')
+  const [closureNotifications, setClosureNotifications] = useState([])
+  const [closureNotificationsStatus, setClosureNotificationsStatus] = useState('loading')
+  const [closureNotificationsError, setClosureNotificationsError] = useState('')
   const [services, setServices] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -2250,6 +2424,9 @@ export default function App() {
   const [location, setLocation] = useState('')
   const [accessibilityFilter, setAccessibilityFilter] = useState([])
   const [statusFilter, setStatusFilter] = useState('')
+  const [filtersOpen, setFiltersOpen] = useState(
+    () => typeof window.matchMedia !== 'function' || window.matchMedia('(min-width: 640px)').matches
+  )
   const [searchedFilters, setSearchedFilters] = useState({})
   const latestSearch = useRef(0)
   const focusResultsWhenReady = useRef(false)
@@ -2259,6 +2436,8 @@ export default function App() {
   const [assistantResult, setAssistantResult] = useState(null)
   const [assistantError, setAssistantError] = useState('')
   const [assistantLoading, setAssistantLoading] = useState(false)
+  const assistantForm = useRef(null)
+  const assistantResponse = useRef(null)
 
   useEffect(() => {
     document.documentElement.classList.toggle('large-text', largeText)
@@ -2266,13 +2445,26 @@ export default function App() {
   }, [largeText])
 
   useEffect(() => {
-    const handleHashChange = () => setActiveView(viewFromHash(window.location.hash))
+    const handleHashChange = () => {
+      setActiveView(viewFromHash(window.location.hash))
+      setMenuOpen(false)
+    }
     window.addEventListener('hashchange', handleHashChange)
     if (!window.location.hash) {
       window.location.hash = TOOL_ROUTES.services
     }
     return () => window.removeEventListener('hashchange', handleHashChange)
   }, [])
+
+  // With the question bar pinned to the bottom (small screens, set in CSS), a new answer
+  // would often start off screen, so bring it into view.
+  useEffect(() => {
+    if (!assistantResult && !assistantError) return
+    const form = assistantForm.current
+    if (form && window.getComputedStyle(form).position === 'fixed') {
+      assistantResponse.current?.scrollIntoView({ block: 'start' })
+    }
+  }, [assistantResult, assistantError])
 
   useEffect(() => {
     document.title = `${TOOL_TITLES[activeView]} | CareBnB`
@@ -2281,6 +2473,8 @@ export default function App() {
   useEffect(() => {
     if (authUser?.role !== 'CAREGIVER' || activeView !== 'dashboard') return
     void loadSupportRequests()
+    void loadReliedServices()
+    void loadClosureNotifications()
   }, [activeView, authUser?.role])
 
   function navigateToView(view) {
@@ -2337,6 +2531,8 @@ export default function App() {
         if (user.role === 'CAREGIVER') {
           void loadCareProfile()
           void loadSupportRequests()
+          void loadReliedServices()
+          void loadClosureNotifications()
         }
       })
       .catch(() => {
@@ -2440,6 +2636,89 @@ export default function App() {
     }
   }
 
+  function isFollowedService(item) {
+    return Boolean(item) && typeof item.serviceId === 'string' && typeof item.reliedSince === 'string'
+  }
+
+  function isClosureNotification(item) {
+    return Boolean(item) && typeof item.id === 'string' && typeof item.message === 'string'
+  }
+
+  async function loadReliedServices() {
+    setReliedServicesStatus('loading')
+    setReliedServicesError('')
+    try {
+      const list = await fetchReliedServices()
+      setReliedServices(Array.isArray(list) ? list.filter(isFollowedService) : [])
+      setReliedServicesStatus('ready')
+    } catch (requestError) {
+      setReliedServices([])
+      setReliedServicesStatus('error')
+      setReliedServicesError(requestError.message)
+    }
+  }
+
+  async function loadClosureNotifications() {
+    setClosureNotificationsStatus('loading')
+    setClosureNotificationsError('')
+    try {
+      const list = await fetchClosureNotifications()
+      setClosureNotifications(Array.isArray(list) ? list.filter(isClosureNotification) : [])
+      setClosureNotificationsStatus('ready')
+    } catch (requestError) {
+      setClosureNotifications([])
+      setClosureNotificationsStatus('error')
+      setClosureNotificationsError(requestError.message)
+    }
+  }
+
+  async function handleRelyOnService(serviceId) {
+    setFollowedServiceActionId(serviceId)
+    setFollowedServiceError('')
+    setFollowedServiceMessage('')
+    try {
+      const followed = await relyOnService(serviceId)
+      if (isFollowedService(followed)) {
+        setReliedServices((current) => [followed, ...current.filter((item) => item.serviceId !== followed.serviceId)])
+        setReliedServicesStatus('ready')
+      }
+      setFollowedServiceMessage('Vai ser avisado se este serviço fechar. Confirme sempre a disponibilidade por telefone.')
+    } catch (requestError) {
+      if (requestError.status === 401 || requestError.status === 403) {
+        setFollowedServiceError('A sua sessão não permite acompanhar serviços. Inicie sessão novamente como cuidador.')
+      } else {
+        setFollowedServiceError('Não foi possível acompanhar este serviço. Tente novamente.')
+      }
+    } finally {
+      setFollowedServiceActionId(null)
+    }
+  }
+
+  async function handleUnrelyOnService(serviceId) {
+    setFollowedServiceActionId(serviceId)
+    setFollowedServiceError('')
+    setFollowedServiceMessage('')
+    try {
+      await unrelyOnService(serviceId)
+      setReliedServices((current) => current.filter((item) => item.serviceId !== serviceId))
+      setFollowedServiceMessage('Deixou de acompanhar este serviço. Os alertas pendentes foram cancelados.')
+      void loadClosureNotifications()
+    } catch (requestError) {
+      if (requestError.status === 401 || requestError.status === 403) {
+        setFollowedServiceError('A sua sessão não permite alterar os serviços acompanhados.')
+      } else {
+        setFollowedServiceError('Não foi possível deixar de acompanhar este serviço. Tente novamente.')
+      }
+    } finally {
+      setFollowedServiceActionId(null)
+    }
+  }
+
+  function openServiceFromAlert(serviceId) {
+    navigateToView('services')
+    void handleViewDetails(serviceId)
+  }
+
   async function handleCancelSupportRequest(request) {
     const question = request.status === 'ACCEPTED'
       ? 'Cancelar este pedido já aceite? A pessoa voluntária será notificada do cancelamento.'
@@ -2452,7 +2731,9 @@ export default function App() {
     try {
       const updated = await cancelSupportRequest(request.id)
       setSupportRequests((current) => current.map((item) => item.id === updated.id ? updated : item))
-      setSupportRequestCancelMessage('Pedido cancelado. Quem foi contactado será notificado.')
+      setSupportRequestCancelMessage(request.audience === 'VOLUNTEERS'
+        ? 'Pedido cancelado.'
+        : 'Pedido cancelado. Quem foi contactado será notificado.')
     } catch (requestError) {
       if (requestError.status === 409) {
         await loadSupportRequests()
@@ -2504,6 +2785,8 @@ export default function App() {
       if (result.role === 'CAREGIVER') {
         void loadCareProfile()
         void loadSupportRequests()
+        void loadReliedServices()
+        void loadClosureNotifications()
       }
       setPassword('')
     } catch (requestError) {
@@ -2588,6 +2871,15 @@ export default function App() {
     setSupportRequests([])
     setSupportRequestsStatus('loading')
     setSupportRequestsError('')
+    setReliedServices([])
+    setReliedServicesStatus('loading')
+    setReliedServicesError('')
+    setFollowedServiceActionId(null)
+    setFollowedServiceMessage('')
+    setFollowedServiceError('')
+    setClosureNotifications([])
+    setClosureNotificationsStatus('loading')
+    setClosureNotificationsError('')
     // Shortcuts copy the caregiver's zone into the public search, so clear it too.
     setType('')
     setLocation('')
@@ -2762,6 +3054,9 @@ export default function App() {
 
   function handleSearch(event) {
     event.preventDefault()
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 639px)').matches) {
+      setFiltersOpen(false)
+    }
     runSearch({ nextType: type })
   }
 
@@ -3102,11 +3397,29 @@ export default function App() {
         ) : null}
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+          <button
+            ref={menuButtonRef}
+            type="button"
+            className="inline-flex min-h-12 min-w-12 items-center justify-center gap-2 rounded-xl border-2 border-emerald-950 bg-white px-4 py-2 font-bold text-emerald-950 hover:bg-emerald-50 md:hidden"
+            aria-controls="main-navigation"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            <svg aria-hidden="true" focusable="false" className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d={menuOpen ? 'M5 5l14 14M19 5 5 19' : 'M3 6h18M3 12h18M3 18h18'} />
+            </svg>
+            {menuOpen ? 'Fechar menu' : 'Menu'}
+          </button>
           <nav
+            id="main-navigation"
             aria-label="Áreas da plataforma"
-            className={`flex flex-wrap gap-2 ${
-              authUser?.role === 'CAREGIVER' ? 'min-[360px]:max-sm:grid min-[360px]:max-sm:w-full min-[360px]:max-sm:grid-cols-2' : ''
-            }`}
+            className={`${menuOpen ? 'flex' : 'hidden'} w-full flex-col gap-2 md:flex md:w-auto md:flex-row md:flex-wrap`}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && menuOpen) {
+                setMenuOpen(false)
+                menuButtonRef.current?.focus()
+              }
+            }}
           >
             {[
               { id: 'dashboard', label: 'Acesso rápido', icon: 'dashboard', visible: authUser?.role === 'CAREGIVER' },
@@ -3128,6 +3441,10 @@ export default function App() {
                     : 'border-slate-300 bg-white text-slate-900 hover:bg-emerald-50'
                 }`}
                 href={`#${TOOL_ROUTES[item.id]}`}
+                onClick={() => {
+                  if (menuOpen) menuButtonRef.current?.focus()
+                  setMenuOpen(false)
+                }}
               >
                 <NavigationIcon name={item.icon} />
                 {item.label}
@@ -3155,7 +3472,7 @@ export default function App() {
               <p className="mt-2 text-slate-700">
                 As permissões são verificadas pelo servidor quando utiliza cada funcionalidade.
               </p>
-              <form className="mt-4 grid gap-4 sm:grid-cols-[1fr_1fr_auto]" onSubmit={handleLogin}>
+              <form className="mt-4 flex flex-col gap-4 md:grid md:grid-cols-[1fr_1fr_auto]" onSubmit={handleLogin}>
                 <label>
                   <span className="block font-semibold">Email</span>
                   <input
@@ -3178,13 +3495,15 @@ export default function App() {
                     required
                   />
                 </label>
-                <button
-                  className="min-h-12 self-end rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 disabled:opacity-60"
-                  type="submit"
-                  disabled={authLoading}
-                >
-                  {authLoading ? 'A entrar...' : 'Entrar'}
-                </button>
+                <div className={`${SUBMIT_BAR_CLASS} border-sky-200 bg-sky-50 md:self-end`}>
+                  <button
+                    className="min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 disabled:opacity-60"
+                    type="submit"
+                    disabled={authLoading}
+                  >
+                    {authLoading ? 'A entrar...' : 'Entrar'}
+                  </button>
+                </div>
               </form>
               {authError ? <p className="mt-4 font-semibold text-red-950" role="alert">{authError}</p> : null}
             </section>
@@ -3217,11 +3536,11 @@ export default function App() {
               ? `Um toque pesquisa na sua zona: ${careProfile.coarseLocation}.`
               : 'Um toque pesquisa em todas as zonas.'}
           </p>
-          <div className="mt-4 grid gap-3 min-[360px]:grid-cols-2 sm:grid-cols-3">
+          <div className="mt-4 grid gap-3 min-[360px]:grid-cols-2 md:grid-cols-3">
             {QUICK_SERVICE_FILTERS.map(([serviceType, label]) => (
               <button
                 key={serviceType}
-                className="min-h-16 rounded-xl bg-sky-800 px-1 py-3 text-lg font-bold text-white last:min-[360px]:max-sm:col-span-2 hover:bg-sky-900"
+                className="min-h-16 rounded-xl bg-sky-800 px-1 py-3 text-lg font-bold text-white last:min-[360px]:max-md:col-span-2 hover:bg-sky-900"
                 onClick={() => runSearch({
                   nextType: serviceType,
                   zone: careProfile?.coarseLocation ?? '',
@@ -3235,6 +3554,161 @@ export default function App() {
             ))}
           </div>
         </section>
+        <section className="mb-8 rounded-2xl border-2 border-red-800 bg-red-50 p-5" aria-labelledby="dashboard-closure-alerts-title">
+          <h2 id="dashboard-closure-alerts-title" className="text-2xl font-bold">Alertas de fecho</h2>
+          {closureNotificationsError ? (
+            <div className="mt-3" role="alert">
+              <p className="font-semibold text-red-950">{closureNotificationsError}</p>
+              <button
+                className="mt-2 min-h-12 rounded-xl border-2 border-slate-700 bg-white px-5 py-3 font-bold"
+                onClick={() => void loadClosureNotifications()}
+                type="button"
+              >
+                Tentar novamente
+              </button>
+            </div>
+          ) : closureNotificationsStatus === 'loading' ? (
+            <p className="mt-3" role="status">A carregar os alertas de fecho...</p>
+          ) : closureNotifications.length ? (
+            <ul className="mt-3 space-y-3">
+              {closureNotifications.map((alert) => (
+                <li key={alert.id} className="rounded-xl border-2 border-red-200 bg-white p-4">
+                  <p className="font-bold">{alert.serviceName}</p>
+                  <p className="text-sm text-slate-700">
+                    {TYPE_LABELS[alert.serviceType] ?? alert.serviceType}
+                    {alert.coarseLocation ? ` · ${alert.coarseLocation}` : ''}
+                  </p>
+                  <p className="mt-2">{alert.message}</p>
+                  <p className="mt-1 text-sm text-slate-700">
+                    {formatDate(alert.createdAt)} · {NOTIFICATION_STATUS_LABELS[alert.notification?.status] ?? 'Estado da notificação desconhecido.'}
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      className="min-h-12 rounded-xl bg-sky-800 px-5 py-2 font-bold text-white hover:bg-sky-900"
+                      onClick={() => runSearch({
+                        nextType: alert.serviceType,
+                        zone: alert.coarseLocation ?? '',
+                        tags: [],
+                        status: 'OPEN'
+                      })}
+                      type="button"
+                    >
+                      Procurar alternativa
+                    </button>
+                    <button
+                      className="min-h-12 rounded-xl border-2 border-slate-700 bg-white px-5 py-2 font-bold"
+                      onClick={() => openServiceFromAlert(alert.serviceId)}
+                      type="button"
+                    >
+                      Ver detalhes
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-3">Sem alertas de fecho de momento.</p>
+          )}
+        </section>
+
+        <section className="mb-8 rounded-2xl border-2 border-sky-800 bg-sky-50 p-5" aria-labelledby="dashboard-followed-title">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 id="dashboard-followed-title" className="text-2xl font-bold">Serviços que acompanho</h2>
+            <button
+              className="min-h-12 rounded-xl border-2 border-sky-800 bg-white px-5 py-2 font-bold hover:bg-sky-100"
+              onClick={() => void loadReliedServices()}
+              type="button"
+            >
+              Atualizar
+            </button>
+          </div>
+          <p className="mt-1 text-slate-800">
+            Recebe um alerta aqui e no seu telemóvel se um destes serviços fechar.
+          </p>
+          {followedServiceError ? (
+            <p className="mt-3 font-semibold text-red-950" role="alert">{followedServiceError}</p>
+          ) : null}
+          {followedServiceMessage ? (
+            <p className="mt-3 font-semibold text-emerald-950" role="status">{followedServiceMessage}</p>
+          ) : null}
+          {reliedServicesError ? (
+            <div className="mt-3" role="alert">
+              <p className="font-semibold text-red-950">{reliedServicesError}</p>
+              <button
+                className="mt-2 min-h-12 rounded-xl border-2 border-slate-700 bg-white px-5 py-3 font-bold"
+                onClick={() => void loadReliedServices()}
+                type="button"
+              >
+                Tentar novamente
+              </button>
+            </div>
+          ) : reliedServicesStatus === 'loading' ? (
+            <p className="mt-3" role="status">A carregar os serviços que acompanha...</p>
+          ) : reliedServices.length ? (
+            <ul className="mt-3 space-y-3">
+              {reliedServices.map((service) => (
+                <li key={service.serviceId} className="rounded-xl border-2 border-sky-200 bg-white p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="font-bold">{service.name}</p>
+                      <p className="text-sm text-slate-700">
+                        {TYPE_LABELS[service.type] ?? service.type}
+                        {service.coarseLocation ? ` · ${service.coarseLocation}` : ''}
+                      </p>
+                    </div>
+                    <StatusBadge service={service} />
+                  </div>
+                  {service.expired ? (
+                    <p className="mt-2 text-sm font-semibold text-amber-950">
+                      Informação por confirmar. Ligue antes de contar com este serviço.
+                    </p>
+                  ) : null}
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      className="min-h-12 rounded-xl bg-sky-800 px-5 py-2 font-bold text-white hover:bg-sky-900"
+                      onClick={() => runSearch({
+                        nextType: service.type,
+                        zone: service.coarseLocation ?? '',
+                        tags: [],
+                        status: 'OPEN'
+                      })}
+                      type="button"
+                    >
+                      Procurar alternativa
+                    </button>
+                    <button
+                      className="min-h-12 rounded-xl border-2 border-slate-700 bg-white px-5 py-2 font-bold"
+                      onClick={() => openServiceFromAlert(service.serviceId)}
+                      type="button"
+                    >
+                      Ver detalhes
+                    </button>
+                    {service.contactPhone ? (
+                      <a
+                        className="inline-flex min-h-12 items-center rounded-xl bg-emerald-800 px-5 py-2 font-bold text-white hover:bg-emerald-900"
+                        href={`tel:${service.contactPhone}`}
+                        aria-label={`Ligar para ${service.name}`}
+                      >
+                        Ligar
+                      </a>
+                    ) : null}
+                    <button
+                      className="min-h-12 rounded-xl border-2 border-red-800 bg-white px-5 py-2 font-bold text-red-900 hover:bg-red-50 disabled:opacity-60"
+                      disabled={followedServiceActionId === service.serviceId}
+                      onClick={() => void handleUnrelyOnService(service.serviceId)}
+                      type="button"
+                    >
+                      {followedServiceActionId === service.serviceId ? 'A remover...' : 'Deixar de acompanhar'}
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-3">Ainda não acompanha nenhum serviço. Abra um serviço e escolha «Avisar-me se este serviço fechar».</p>
+          )}
+        </section>
+
         <section className="mb-8 rounded-2xl border-2 border-emerald-800 bg-emerald-50 p-5" aria-labelledby="dashboard-contacts-title">
           <h2 id="dashboard-contacts-title" className="text-2xl font-bold">Os meus contactos de emergência</h2>
           {careProfile?.emergencyContacts?.length ? (
@@ -3326,9 +3800,16 @@ export default function App() {
                       {SUPPORT_REQUEST_STATUS_LABELS[request.status] ?? request.status}
                     </span>
                   </div>
-                  <p className="mt-2 text-sm text-slate-700">
-                    {NOTIFICATION_STATUS_LABELS[request.notification?.status] ?? 'Estado da notificação desconhecido.'}
-                  </p>
+                  {request.audience === 'VOLUNTEERS' ? (
+                    <div className="mt-2 text-sm text-slate-700">
+                      <p>Pedido a voluntários</p>
+                      {request.note ? <p className="break-words">Nota: {request.note}</p> : null}
+                    </div>
+                  ) : (
+                    <p className="mt-2 text-sm text-slate-700">
+                      {NOTIFICATION_STATUS_LABELS[request.notification?.status] ?? 'Estado da notificação desconhecido.'}
+                    </p>
+                  )}
                   {CANCELLABLE_SUPPORT_REQUEST_STATUSES.includes(request.status) ? (
                     <div className="mt-3">
                       <button
@@ -3676,7 +4157,7 @@ export default function App() {
             Configurar com ajuda de um familiar (configuração acompanhada)
           </a>
 
-          <form className="mt-4 grid gap-4 sm:grid-cols-2" onSubmit={handleProfileSubmit}>
+          <form className={`mt-4 ${FORM_COLUMNS_CLASS}`} onSubmit={handleProfileSubmit}>
             <label>
               <span className="block font-semibold">Nome de apresentação</span>
               <input
@@ -3710,13 +4191,15 @@ export default function App() {
               />
               <span className="mt-1 block text-sm text-slate-700">Indique apenas bairro ou paróquia, não a morada.</span>
             </label>
-            <button
-              className="min-h-12 self-end rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:opacity-60 sm:col-span-2"
-              type="submit"
-              disabled={profileLoading}
-            >
-              {profileLoading ? 'A guardar...' : careProfile ? 'Atualizar perfil' : 'Criar perfil'}
-            </button>
+            <div className={`${SUBMIT_BAR_CLASS} border-emerald-200 bg-emerald-50 md:col-span-2`}>
+              <button
+                className="min-h-12 flex-1 rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:opacity-60"
+                type="submit"
+                disabled={profileLoading}
+              >
+                {profileLoading ? 'A guardar...' : careProfile ? 'Atualizar perfil' : 'Criar perfil'}
+              </button>
+            </div>
           </form>
 
           {profileError ? <p className="mt-4 font-semibold text-red-950" role="alert">{profileError}</p> : null}
@@ -3742,7 +4225,7 @@ export default function App() {
               </label>
               <fieldset className="mt-4">
                 <legend className="font-semibold">Tags de acessibilidade</legend>
-                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                <div className="mt-2 grid gap-2 md:grid-cols-2">
                   {ACCESSIBILITY_TAGS.map(([tag, label]) => (
                     <label key={tag} className="flex min-h-12 items-center gap-3 rounded-xl border-2 border-slate-400 bg-white px-4 py-2">
                       <input
@@ -3756,21 +4239,23 @@ export default function App() {
                   ))}
                 </div>
               </fieldset>
-              <button
-                className="mt-4 min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900"
-                type="submit"
-              >
-                {editingRecipientId ? 'Guardar alterações' : 'Adicionar pessoa'}
-              </button>
-              {editingRecipientId ? (
+              <div className={`mt-4 ${SUBMIT_BAR_CLASS} border-emerald-200 bg-emerald-50`}>
                 <button
-                  className="ml-3 min-h-12 rounded-xl border-2 border-slate-600 px-6 py-3 text-lg font-bold hover:bg-white"
-                  type="button"
-                  onClick={resetRecipientForm}
+                  className="min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900"
+                  type="submit"
                 >
-                  Cancelar
+                  {editingRecipientId ? 'Guardar alterações' : 'Adicionar pessoa'}
                 </button>
-              ) : null}
+                {editingRecipientId ? (
+                  <button
+                    className="min-h-12 rounded-xl border-2 border-slate-600 px-6 py-3 text-lg font-bold hover:bg-white"
+                    type="button"
+                    onClick={resetRecipientForm}
+                  >
+                    Cancelar
+                  </button>
+                ) : null}
+              </div>
               {recipientError ? <p className="mt-3 font-semibold text-red-950" role="alert">{recipientError}</p> : null}
               {recipientSuccess ? <p className="mt-3 font-semibold text-emerald-950" role="status">{recipientSuccess}</p> : null}
             </form>
@@ -3822,7 +4307,7 @@ export default function App() {
               <p className="mt-2 text-slate-800">
                 Guarde quem deve ser contactado rapidamente se a sua rotina de apoio falhar.
               </p>
-              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <div className={`mt-4 ${FORM_COLUMNS_CLASS}`}>
                 <label>
                   <span className="block font-semibold">Nome</span>
                   <input
@@ -3844,7 +4329,7 @@ export default function App() {
                     required
                   />
                 </label>
-                <label className="sm:col-span-2">
+                <label className="md:col-span-2">
                   <span className="block font-semibold">Relação (opcional)</span>
                   <input
                     className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
@@ -3854,7 +4339,7 @@ export default function App() {
                     maxLength={60}
                   />
                 </label>
-                <label className="sm:col-span-2">
+                <label className="md:col-span-2">
                   <span className="block font-semibold">Email (opcional)</span>
                   <input
                     aria-describedby="contact-email-hint"
@@ -3865,25 +4350,27 @@ export default function App() {
                     type="email"
                   />
                 </label>
-                <p id="contact-email-hint" className="text-sm text-slate-700 sm:col-span-2">
+                <p id="contact-email-hint" className="text-sm text-slate-700 md:col-span-2">
                   Use o email da conta desta pessoa no CareBnB para que ela possa aceitar ou recusar os seus pedidos.
                 </p>
               </div>
-              <button
-                className="mt-4 min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900"
-                type="submit"
-              >
-                {editingContactId ? 'Guardar alterações' : 'Adicionar contacto'}
-              </button>
-              {editingContactId ? (
+              <div className={`mt-4 ${SUBMIT_BAR_CLASS} border-emerald-200 bg-emerald-50`}>
                 <button
-                  className="ml-3 min-h-12 rounded-xl border-2 border-slate-600 px-6 py-3 text-lg font-bold hover:bg-white"
-                  type="button"
-                  onClick={resetContactForm}
+                  className="min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900"
+                  type="submit"
                 >
-                  Cancelar
+                  {editingContactId ? 'Guardar alterações' : 'Adicionar contacto'}
                 </button>
-              ) : null}
+                {editingContactId ? (
+                  <button
+                    className="min-h-12 rounded-xl border-2 border-slate-600 px-6 py-3 text-lg font-bold hover:bg-white"
+                    type="button"
+                    onClick={resetContactForm}
+                  >
+                    Cancelar
+                  </button>
+                ) : null}
+              </div>
               {contactError ? <p className="mt-3 font-semibold text-red-950" role="alert">{contactError}</p> : null}
               {contactSuccess ? <p className="mt-3 font-semibold text-emerald-950" role="status">{contactSuccess}</p> : null}
             </form>
@@ -3946,7 +4433,7 @@ export default function App() {
                 Indique uma tarefa prática, uma zona aproximada e quando precisa de ajuda.
                 Não inclua diagnósticos, informação clínica ou uma morada.
               </p>
-              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <div className={`mt-4 ${FORM_COLUMNS_CLASS}`}>
                 <label>
                   <span className="block font-semibold">O que é necessário?</span>
                   <select
@@ -4007,13 +4494,15 @@ export default function App() {
                   Adicione primeiro um contacto de emergência ao perfil para enviar um pedido.
                 </p>
               ) : null}
-              <button
-                className="mt-4 min-h-12 rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-60"
-                type="submit"
-                disabled={supportRequestLoading || !careProfile.emergencyContacts?.length}
-              >
-                {supportRequestLoading ? 'A enviar pedido...' : 'Enviar pedido de apoio'}
-              </button>
+              <div className={`mt-4 ${SUBMIT_BAR_CLASS} border-emerald-200 bg-emerald-50`}>
+                <button
+                  className="min-h-12 rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-60"
+                  type="submit"
+                  disabled={supportRequestLoading || !careProfile.emergencyContacts?.length}
+                >
+                  {supportRequestLoading ? 'A enviar pedido...' : 'Enviar pedido de apoio'}
+                </button>
+              </div>
               {supportRequestError ? (
                 <p className="mt-3 font-semibold text-red-950" role="alert">{supportRequestError}</p>
               ) : null}
@@ -4041,6 +4530,11 @@ export default function App() {
                 </div>
               ) : null}
             </form>
+          ) : null}
+          {careProfile ? (
+            <VolunteerSupportRequestForm
+              onCreated={(request) => setSupportRequests((current) => [request, ...current])}
+            />
           ) : null}
         </section>
         {careProfile ? <FamilyAccess key={careProfile.id} caregiverId={careProfile.id} ownEmail={authUser.email} /> : null}
@@ -4079,7 +4573,10 @@ export default function App() {
       </div>
       </div>
       {authUser?.role !== 'PROVIDER' ? (
-      <div hidden={activeView !== 'assistant'}>
+      <div
+        className="max-md:pb-[calc(4rem+env(safe-area-inset-bottom))]"
+        hidden={activeView !== 'assistant'}
+      >
       <ToolHeading
         name="assistant"
         title="Assistente de navegação"
@@ -4093,19 +4590,28 @@ export default function App() {
           Exemplo: “farmácias perto da Boavista”. Nesta fase, a pesquisa usa apenas o diretório verificado.
         </p>
 
-        <form className="mt-4 flex flex-col gap-3 sm:flex-row" onSubmit={handleAsk}>
-          <label className="flex-1">
-            <span className="block font-semibold">Qual é a sua necessidade?</span>
+        <form
+          ref={assistantForm}
+          className="mt-4 flex flex-col gap-3 sm:flex-row max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-10 max-md:mt-0 max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-2 max-md:gap-y-0 max-md:border-t-2 max-md:border-slate-500 max-md:bg-white max-md:px-3 max-md:pt-2 max-md:pb-[calc(0.5rem+env(safe-area-inset-bottom))]"
+          data-testid="assistant-input-bar"
+          onSubmit={handleAsk}
+        >
+          <div className="flex-1 max-md:contents">
+            <label className="block font-semibold max-md:col-span-2" htmlFor="assistant-question">
+              Qual é a sua necessidade?
+            </label>
             <input
-              className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+              id="assistant-question"
+              className="mt-1 min-h-12 w-full min-w-0 rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
               value={question}
               onChange={(event) => setQuestion(event.target.value)}
               placeholder="Ex.: farmácias perto da Boavista"
               type="text"
+              enterKeyHint="search"
             />
-          </label>
+          </div>
           <button
-            className="min-h-12 self-end rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 disabled:opacity-60"
+            className="min-h-12 self-end rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 disabled:opacity-60 max-md:max-w-32 max-md:px-3 max-md:py-1 max-md:leading-tight"
             type="submit"
             disabled={assistantLoading}
           >
@@ -4113,6 +4619,10 @@ export default function App() {
           </button>
         </form>
 
+        <div
+          ref={assistantResponse}
+          className="break-words max-md:[&_a]:scroll-mb-40"
+        >
         {assistantError ? (
           <div className="mt-4 rounded-xl border-2 border-red-700 bg-red-50 p-4 font-semibold text-red-950" role="alert">
             <p>{assistantError}</p>
@@ -4193,6 +4703,7 @@ export default function App() {
             ) : null}
           </div>
         ) : null}
+        </div>
       </section>
       </div>
       ) : activeView === 'assistant' ? (
@@ -4217,11 +4728,11 @@ export default function App() {
               {providerServices.map((service) => (
                 <form
                   key={service.id}
-                  className="grid gap-3 rounded-xl border-2 border-amber-300 bg-white p-4"
+                  className="grid grid-cols-1 gap-3 break-words rounded-xl border-2 border-amber-300 bg-white p-4"
                   onSubmit={(event) => void handleProviderStatusSave(event, service)}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-lg font-bold">{service.name}</h3>
+                    <h3 className="min-w-0 text-lg font-bold">{service.name}</h3>
                     {service.verified ? (
                       <span className="rounded-lg border-2 border-emerald-700 bg-emerald-50 px-3 py-1 text-sm font-bold text-emerald-950">
                         Estado Oficial
@@ -4232,7 +4743,7 @@ export default function App() {
                       </span>
                     )}
                   </div>
-                  <label className="grid gap-1">
+                  <label className="grid grid-cols-1 gap-1">
                     Estado de funcionamento
                     <select name="status" defaultValue={service.currentStatus} className="min-h-12 rounded-lg border-2 border-slate-500 bg-white px-3">
                       <option value="OPEN">Aberto</option>
@@ -4242,7 +4753,7 @@ export default function App() {
                     </select>
                   </label>
                   <RemovePublishedField field="STATUS" service={service} disabled={providerSavingId !== null} onRemove={handleProviderFieldRemoval} />
-                  <label className="grid gap-1">
+                  <label className="grid grid-cols-1 gap-1">
                     Horário
                     <input
                       name="operatingHours"
@@ -4252,7 +4763,7 @@ export default function App() {
                     />
                   </label>
                   <RemovePublishedField field="OPERATING_HOURS" service={service} disabled={providerSavingId !== null} onRemove={handleProviderFieldRemoval} />
-                  <label className="grid gap-1">
+                  <label className="grid grid-cols-1 gap-1">
                     Telefone do serviço
                     <input
                       name="contactPhone"
@@ -4263,7 +4774,7 @@ export default function App() {
                       className="min-h-12 rounded-lg border-2 border-slate-500 px-3"
                     />
                   </label>
-                  <fieldset>
+                  <fieldset className="min-w-0">
                     <legend>Acessibilidade do serviço</legend>
                     <div className="mt-1 grid gap-2 sm:grid-cols-2">
                       {ACCESSIBILITY_TAGS.map(([tag, label]) => (
@@ -4281,7 +4792,7 @@ export default function App() {
                     </div>
                   </fieldset>
                   <RemovePublishedField field="ACCESSIBILITY_TAGS" service={service} disabled={providerSavingId !== null} onRemove={handleProviderFieldRemoval} />
-                  <label className="grid gap-1">
+                  <label className="grid grid-cols-1 gap-1">
                     Aviso oficial
                     <textarea
                       name="officialNotice"
@@ -4292,7 +4803,7 @@ export default function App() {
                     />
                   </label>
                   <RemovePublishedField field="OFFICIAL_NOTICE" service={service} disabled={providerSavingId !== null} onRemove={handleProviderFieldRemoval} />
-                  <div className="grid gap-1">
+                  <div className="grid grid-cols-1 gap-1">
                     <label htmlFor={`valid-until-${service.id}`}>Informação válida até</label>
                     <input
                       id={`valid-until-${service.id}`}
@@ -4303,7 +4814,7 @@ export default function App() {
                       max="9999-12-30T23:59"
                       required
                       aria-describedby={`valid-until-help-${service.id}`}
-                      className="min-h-12 rounded-lg border-2 border-slate-500 px-3"
+                      className="min-h-12 w-full min-w-0 rounded-lg border-2 border-slate-500 px-3"
                     />
                     <p id={`valid-until-help-${service.id}`} className="text-sm text-slate-700">
                       Depois desta data, os cuidadores são avisados de que a informação pode estar desatualizada.
@@ -4341,22 +4852,7 @@ export default function App() {
           Pesquisar serviços de apoio
         </h2>
 
-        <form className="mt-4 grid gap-4 rounded-2xl border-2 border-slate-300 bg-white p-5 sm:grid-cols-3" onSubmit={handleSearch}>
-          <label>
-            <span className="block font-semibold">Tipo de serviço</span>
-            <select
-              className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
-              value={type}
-              onChange={(event) => setType(event.target.value)}
-            >
-              {SERVICE_TYPES.map(([value, label]) => (
-                <option key={value || 'ALL'} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-
+        <form className="mt-4 grid gap-4 rounded-2xl border-2 border-slate-300 bg-white p-5" onSubmit={handleSearch}>
           <label>
             <span className="block font-semibold">Zona</span>
             <input
@@ -4368,49 +4864,78 @@ export default function App() {
             />
           </label>
 
-          <div>
-            <label>
-              <span className="block font-semibold">Estado</span>
-              <select
-                aria-describedby="status-filter-hint"
-                className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
-              >
-                {STATUS_FILTERS.map(([value, label]) => (
-                  <option key={value || 'ANY'} value={value}>{label}</option>
-                ))}
-              </select>
-            </label>
-            <p id="status-filter-hint" className="mt-1 text-sm text-slate-700">
-              É o último estado indicado, não em tempo real. Serviços com estado desconhecido não aparecem ao filtrar.
-            </p>
+          <div className="rounded-xl border-2 border-slate-300">
+            <button
+              className="flex min-h-12 w-full items-center justify-between gap-3 rounded-lg px-4 py-3 text-left font-bold text-sky-900 hover:bg-sky-50"
+              type="button"
+              aria-expanded={filtersOpen}
+              aria-controls="service-search-filters"
+              onClick={() => setFiltersOpen((open) => !open)}
+            >
+              Filtros de pesquisa
+              <span aria-hidden="true">{filtersOpen ? '−' : '+'}</span>
+            </button>
+            <div id="service-search-filters" hidden={!filtersOpen}>
+              <div className="grid gap-4 border-t-2 border-slate-300 p-4 sm:grid-cols-2">
+                <label>
+                  <span className="block font-semibold">Tipo de serviço</span>
+                  <select
+                    className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                    value={type}
+                    onChange={(event) => setType(event.target.value)}
+                  >
+                    {SERVICE_TYPES.map(([value, label]) => (
+                      <option key={value || 'ALL'} value={value}>{label}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <div>
+                  <label>
+                    <span className="block font-semibold">Estado</span>
+                    <select
+                      aria-describedby="status-filter-hint"
+                      className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                      value={statusFilter}
+                      onChange={(event) => setStatusFilter(event.target.value)}
+                    >
+                      {STATUS_FILTERS.map(([value, label]) => (
+                        <option key={value || 'ANY'} value={value}>{label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <p id="status-filter-hint" className="mt-1 text-sm text-slate-700">
+                    É o último estado indicado, não em tempo real. Serviços com estado desconhecido não aparecem ao filtrar.
+                  </p>
+                </div>
+
+                <fieldset className="sm:col-span-2">
+                  <legend className="font-semibold">Necessidades de acessibilidade (opcional)</legend>
+                  <p className="mt-1 text-sm text-slate-700">
+                    Mostra só serviços que indicam tudo o que escolher. Serviços sem essa informação não aparecem.
+                  </p>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {ACCESSIBILITY_TAGS.map(([tag, label]) => (
+                      <label key={tag} className="flex min-h-12 items-center gap-3 rounded-xl border-2 border-slate-500 bg-white px-4 py-2">
+                        <input
+                          className="h-5 w-5 shrink-0"
+                          type="checkbox"
+                          checked={accessibilityFilter.includes(tag)}
+                          onChange={(event) => setAccessibilityFilter((current) => event.target.checked
+                            ? [...current, tag]
+                            : current.filter((value) => value !== tag))}
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              </div>
+            </div>
           </div>
 
-          <fieldset className="sm:col-span-3">
-            <legend className="font-semibold">Necessidades de acessibilidade (opcional)</legend>
-            <p className="mt-1 text-sm text-slate-700">
-              Mostra só serviços que indicam tudo o que escolher. Serviços sem essa informação não aparecem.
-            </p>
-            <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {ACCESSIBILITY_TAGS.map(([tag, label]) => (
-                <label key={tag} className="flex min-h-12 items-center gap-3 rounded-xl border-2 border-slate-500 bg-white px-4 py-2">
-                  <input
-                    className="h-5 w-5 shrink-0"
-                    type="checkbox"
-                    checked={accessibilityFilter.includes(tag)}
-                    onChange={(event) => setAccessibilityFilter((current) => event.target.checked
-                      ? [...current, tag]
-                      : current.filter((value) => value !== tag))}
-                  />
-                  <span>{label}</span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-
           <button
-            className="min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 sm:col-span-3"
+            className="min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900"
             type="submit"
           >
             Pesquisar
@@ -4505,7 +5030,40 @@ export default function App() {
               </p>
 
               {authUser?.role === 'CAREGIVER' ? (
-                <CommunityReportForm key={serviceDetail.id} service={serviceDetail} onReported={showUpdatedService} />
+                <>
+                  <div className="mt-4 rounded-xl border-2 border-sky-800 bg-sky-50 p-4">
+                    <p className="font-bold">Quer ser avisado se este serviço fechar?</p>
+                    <p className="mt-1 text-slate-800">
+                      Acompanhe este serviço para receber um alerta no painel e no seu telemóvel se ele encerrar.
+                    </p>
+                    {reliedServices.some((item) => item.serviceId === serviceDetail.id) ? (
+                      <button
+                        className="mt-3 min-h-12 rounded-xl border-2 border-red-800 bg-white px-5 py-2 font-bold text-red-900 hover:bg-red-50 disabled:opacity-60"
+                        disabled={followedServiceActionId === serviceDetail.id}
+                        onClick={() => void handleUnrelyOnService(serviceDetail.id)}
+                        type="button"
+                      >
+                        {followedServiceActionId === serviceDetail.id ? 'A remover...' : 'Deixar de acompanhar'}
+                      </button>
+                    ) : (
+                      <button
+                        className="mt-3 min-h-12 rounded-xl bg-sky-800 px-5 py-2 font-bold text-white hover:bg-sky-900 disabled:opacity-60"
+                        disabled={followedServiceActionId === serviceDetail.id}
+                        onClick={() => void handleRelyOnService(serviceDetail.id)}
+                        type="button"
+                      >
+                        {followedServiceActionId === serviceDetail.id ? 'A guardar...' : 'Avisar-me se este serviço fechar'}
+                      </button>
+                    )}
+                    {followedServiceMessage ? (
+                      <p className="mt-3 font-semibold text-emerald-950" role="status">{followedServiceMessage}</p>
+                    ) : null}
+                    {followedServiceError ? (
+                      <p className="mt-3 font-semibold text-red-950" role="alert">{followedServiceError}</p>
+                    ) : null}
+                  </div>
+                  <CommunityReportForm key={serviceDetail.id} service={serviceDetail} onReported={showUpdatedService} />
+                </>
               ) : null}
             </article>
           ) : null}
@@ -4532,6 +5090,15 @@ export default function App() {
           <p className="rounded-xl border-2 border-red-700 bg-red-50 p-5 font-semibold text-red-950" role="alert">
             {error}
           </p>
+        ) : null}
+
+        {!loading && searchedFilters.type ? (
+          <ActiveFilter
+            label="Tipo de serviço"
+            value={TYPE_LABELS[searchedFilters.type] ?? searchedFilters.type}
+            clearLabel="Mostrar todos os tipos de serviço"
+            onClear={() => refineSearch({ nextType: '' })}
+          />
         ) : null}
 
         {!loading && searchedFilters.accessibilityTags?.length ? (

@@ -28,6 +28,25 @@ public interface NotificationOutboxRepository extends JpaRepository<Notification
 
     Optional<NotificationOutbox> findBySupportRequest_Id(UUID supportRequestId);
 
+    boolean existsByDeliveryKey(UUID deliveryKey);
+
+    long countByService_IdAndCaregiver_IdAndKind(UUID serviceId, UUID caregiverId, NotificationKind kind);
+
+    List<NotificationOutbox> findByService_IdAndCaregiver_IdAndKindAndStatus(
+            UUID serviceId, UUID caregiverId, NotificationKind kind, OutboxStatus status);
+
+    /** Caregiver-visible closure alerts; cancelled rows (caregiver stopped relying before delivery) are hidden. */
+    @Query("""
+            select outbox from NotificationOutbox outbox
+            join fetch outbox.service
+            where outbox.caregiver.id = :caregiverId
+              and outbox.kind = :kind
+              and outbox.status <> :excludedStatus
+            order by outbox.createdAt desc
+            """)
+    List<NotificationOutbox> findForCaregiverInbox(
+            UUID caregiverId, NotificationKind kind, OutboxStatus excludedStatus);
+
     /** Waits for a delivery in progress, and stops the notification worker from starting another. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""

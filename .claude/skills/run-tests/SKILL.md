@@ -37,6 +37,9 @@ npm run build
 `npm run build` is part of the test loop here because the frontend has no separate
 compile step — a broken build only surfaces there, and CI runs it right after `npm test`.
 
+Layout on phones is covered by Playwright, which jsdom cannot check: `npm run test:e2e` (first time:
+`npx playwright install chromium`).
+
 **Node version matters here.** This project targets Node 20 (`package.json`, CI). On Node
 ≥22, `npm test` fails both `App.test.jsx` cases with `window.localStorage.getItem is not a
 function` — Node's own global `localStorage` shadows jsdom's and bypasses the polyfill guard
