@@ -136,6 +136,7 @@ describe('App', () => {
     window.history.replaceState({}, '', '/')
     vi.useRealTimers()
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   it('renders services returned by the Care Platform API', async () => {
@@ -1094,6 +1095,57 @@ describe('App', () => {
     })
     fireEvent.click(await screen.findByRole('button', { name: 'Tentar novamente' }))
     expect(await screen.findByRole('link', { name: 'Ligar para João' })).toBeInTheDocument()
+  })
+
+  it('opens mobile filters and preserves their values when collapsed and searched', async () => {
+    vi.stubGlobal('matchMedia', vi.fn((query) => ({ matches: query === '(max-width: 639px)' })))
+    render(<App />)
+    await screen.findByText('Farmácia da Boavista')
+
+    const toggle = screen.getByRole('button', { name: 'Filtros de pesquisa' })
+    const panel = document.getElementById(toggle.getAttribute('aria-controls'))
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(panel).not.toBeVisible()
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.change(screen.getByLabelText('Tipo de serviço'), { target: { value: 'PHARMACY' } })
+    fireEvent.change(screen.getByLabelText('Estado'), { target: { value: 'OPEN' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Acesso para cadeira de rodas' }))
+    fireEvent.click(toggle)
+    expect(panel).not.toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Pesquisar' }))
+
+    await waitFor(() => expect(global.fetch).toHaveBeenLastCalledWith(
+      '/api/v1/services?type=PHARMACY&accessibilityTags=wheelchair_accessible&status=OPEN'
+    ))
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggle)
+    expect(screen.getByLabelText('Tipo de serviço')).toHaveValue('PHARMACY')
+    expect(screen.getByLabelText('Estado')).toHaveValue('OPEN')
+    expect(screen.getByRole('checkbox', { name: 'Acesso para cadeira de rodas' })).toBeChecked()
+    fireEvent.click(await screen.findByRole('button', { name: 'Mostrar todos os tipos de serviço' }))
+    await waitFor(() => expect(global.fetch).toHaveBeenLastCalledWith(
+      '/api/v1/services?accessibilityTags=wheelchair_accessible&status=OPEN'
+    ))
+    expect(screen.getByLabelText('Tipo de serviço')).toHaveValue('')
+    expect(screen.getByLabelText('Estado')).toHaveValue('OPEN')
+    expect(screen.getByRole('checkbox', { name: 'Acesso para cadeira de rodas' })).toBeChecked()
+  })
+
+  it('keeps filters expanded by default on wider screens and collapses after a mobile search', async () => {
+    let mobile = false
+    vi.stubGlobal('matchMedia', vi.fn((query) => ({
+      matches: query === '(min-width: 640px)' ? !mobile : mobile
+    })))
+    render(<App />)
+    await screen.findByText('Farmácia da Boavista')
+
+    const toggle = screen.getByRole('button', { name: 'Filtros de pesquisa' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    mobile = true
+    fireEvent.click(screen.getByRole('button', { name: 'Pesquisar' }))
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('filters by every selected accessibility need and restores results when cleared', async () => {

@@ -2264,6 +2264,9 @@ export default function App() {
   const [location, setLocation] = useState('')
   const [accessibilityFilter, setAccessibilityFilter] = useState([])
   const [statusFilter, setStatusFilter] = useState('')
+  const [filtersOpen, setFiltersOpen] = useState(
+    () => typeof window.matchMedia !== 'function' || window.matchMedia('(min-width: 640px)').matches
+  )
   const [searchedFilters, setSearchedFilters] = useState({})
   const latestSearch = useRef(0)
   const focusResultsWhenReady = useRef(false)
@@ -2793,6 +2796,9 @@ export default function App() {
 
   function handleSearch(event) {
     event.preventDefault()
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 639px)').matches) {
+      setFiltersOpen(false)
+    }
     runSearch({ nextType: type })
   }
 
@@ -4416,22 +4422,7 @@ export default function App() {
           Pesquisar serviços de apoio
         </h2>
 
-        <form className="mt-4 grid gap-4 rounded-2xl border-2 border-slate-300 bg-white p-5 sm:grid-cols-3" onSubmit={handleSearch}>
-          <label>
-            <span className="block font-semibold">Tipo de serviço</span>
-            <select
-              className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
-              value={type}
-              onChange={(event) => setType(event.target.value)}
-            >
-              {SERVICE_TYPES.map(([value, label]) => (
-                <option key={value || 'ALL'} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-
+        <form className="mt-4 grid gap-4 rounded-2xl border-2 border-slate-300 bg-white p-5" onSubmit={handleSearch}>
           <label>
             <span className="block font-semibold">Zona</span>
             <input
@@ -4443,49 +4434,78 @@ export default function App() {
             />
           </label>
 
-          <div>
-            <label>
-              <span className="block font-semibold">Estado</span>
-              <select
-                aria-describedby="status-filter-hint"
-                className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
-              >
-                {STATUS_FILTERS.map(([value, label]) => (
-                  <option key={value || 'ANY'} value={value}>{label}</option>
-                ))}
-              </select>
-            </label>
-            <p id="status-filter-hint" className="mt-1 text-sm text-slate-700">
-              É o último estado indicado, não em tempo real. Serviços com estado desconhecido não aparecem ao filtrar.
-            </p>
+          <div className="rounded-xl border-2 border-slate-300">
+            <button
+              className="flex min-h-12 w-full items-center justify-between gap-3 rounded-lg px-4 py-3 text-left font-bold text-sky-900 hover:bg-sky-50"
+              type="button"
+              aria-expanded={filtersOpen}
+              aria-controls="service-search-filters"
+              onClick={() => setFiltersOpen((open) => !open)}
+            >
+              Filtros de pesquisa
+              <span aria-hidden="true">{filtersOpen ? '−' : '+'}</span>
+            </button>
+            <div id="service-search-filters" hidden={!filtersOpen}>
+              <div className="grid gap-4 border-t-2 border-slate-300 p-4 sm:grid-cols-2">
+                <label>
+                  <span className="block font-semibold">Tipo de serviço</span>
+                  <select
+                    className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                    value={type}
+                    onChange={(event) => setType(event.target.value)}
+                  >
+                    {SERVICE_TYPES.map(([value, label]) => (
+                      <option key={value || 'ALL'} value={value}>{label}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <div>
+                  <label>
+                    <span className="block font-semibold">Estado</span>
+                    <select
+                      aria-describedby="status-filter-hint"
+                      className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                      value={statusFilter}
+                      onChange={(event) => setStatusFilter(event.target.value)}
+                    >
+                      {STATUS_FILTERS.map(([value, label]) => (
+                        <option key={value || 'ANY'} value={value}>{label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <p id="status-filter-hint" className="mt-1 text-sm text-slate-700">
+                    É o último estado indicado, não em tempo real. Serviços com estado desconhecido não aparecem ao filtrar.
+                  </p>
+                </div>
+
+                <fieldset className="sm:col-span-2">
+                  <legend className="font-semibold">Necessidades de acessibilidade (opcional)</legend>
+                  <p className="mt-1 text-sm text-slate-700">
+                    Mostra só serviços que indicam tudo o que escolher. Serviços sem essa informação não aparecem.
+                  </p>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {ACCESSIBILITY_TAGS.map(([tag, label]) => (
+                      <label key={tag} className="flex min-h-12 items-center gap-3 rounded-xl border-2 border-slate-500 bg-white px-4 py-2">
+                        <input
+                          className="h-5 w-5 shrink-0"
+                          type="checkbox"
+                          checked={accessibilityFilter.includes(tag)}
+                          onChange={(event) => setAccessibilityFilter((current) => event.target.checked
+                            ? [...current, tag]
+                            : current.filter((value) => value !== tag))}
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              </div>
+            </div>
           </div>
 
-          <fieldset className="sm:col-span-3">
-            <legend className="font-semibold">Necessidades de acessibilidade (opcional)</legend>
-            <p className="mt-1 text-sm text-slate-700">
-              Mostra só serviços que indicam tudo o que escolher. Serviços sem essa informação não aparecem.
-            </p>
-            <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {ACCESSIBILITY_TAGS.map(([tag, label]) => (
-                <label key={tag} className="flex min-h-12 items-center gap-3 rounded-xl border-2 border-slate-500 bg-white px-4 py-2">
-                  <input
-                    className="h-5 w-5 shrink-0"
-                    type="checkbox"
-                    checked={accessibilityFilter.includes(tag)}
-                    onChange={(event) => setAccessibilityFilter((current) => event.target.checked
-                      ? [...current, tag]
-                      : current.filter((value) => value !== tag))}
-                  />
-                  <span>{label}</span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-
           <button
-            className="min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 sm:col-span-3"
+            className="min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900"
             type="submit"
           >
             Pesquisar
@@ -4606,6 +4626,15 @@ export default function App() {
           <p className="rounded-xl border-2 border-red-700 bg-red-50 p-5 font-semibold text-red-950" role="alert">
             {error}
           </p>
+        ) : null}
+
+        {!loading && searchedFilters.type ? (
+          <ActiveFilter
+            label="Tipo de serviço"
+            value={TYPE_LABELS[searchedFilters.type] ?? searchedFilters.type}
+            clearLabel="Mostrar todos os tipos de serviço"
+            onClear={() => refineSearch({ nextType: '' })}
+          />
         ) : null}
 
         {!loading && searchedFilters.accessibilityTags?.length ? (
