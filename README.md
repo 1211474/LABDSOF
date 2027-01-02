@@ -225,6 +225,13 @@ Below 768px wide, the assistant's question box and button stay fixed at the bott
 view is open, and a new answer is scrolled into view. Each service in an answer keeps its "Ligar agora" (call) button.
 The provider view fits the screen width without horizontal scrolling. From 768px up the layout is unchanged.
 
+## Forms and dashboard on mobile (US43)
+
+Below 768px wide, the login, care profile (own, shared and assisted setup), emergency contact and support request forms
+show one full-width field per row with its label above. Their submit button stays at the bottom of the screen while the
+form is in view, above the on-screen keyboard. The quick-access search shortcuts use two columns, or one below 360px.
+From 768px up the layout is unchanged.
+
 ## Contact a service (US11)
 
 Each service result, including results from the assistant, provides a telephone link when a contact
@@ -679,6 +686,17 @@ npm ci
 npm test
 npm run build
 ```
+
+Frontend end-to-end tests (Playwright, in `frontend/e2e/`). By default they start the Vite server and mock the API:
+
+```bash
+cd frontend
+npx playwright install chromium   # first time only
+npm run test:e2e
+```
+
+`full-stack.spec.js` only runs against a running stack. It writes to its database, so use a disposable one:
+`E2E_BASE_URL=http://localhost:3000 npm run test:e2e`.
 
 JaCoCo reports are generated at `care-platform-api/target/site/jacoco/index.html` and `support-assistant-service/target/site/jacoco/index.html`.
 

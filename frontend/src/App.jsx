@@ -650,7 +650,35 @@ function CareIllustration() {
 const FIELD_CLASS = 'mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg'
 const PRIMARY_BUTTON_CLASS = 'min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 disabled:opacity-60'
 const SECONDARY_BUTTON_CLASS = 'min-h-12 rounded-xl border-2 border-slate-600 bg-white px-5 py-2 font-bold hover:bg-slate-100 disabled:opacity-60'
+// One column below 768px. Flex, not grid: a sticky grid item could not leave its own row.
+const FORM_COLUMNS_CLASS = 'flex flex-col gap-4 md:grid md:grid-cols-2'
+// Below 768px, keeps the submit button of a long form on screen, above the on-screen keyboard (see useKeyboardInset).
+// It must be a direct child of the form, and the form must be in a section with p-5.
+const SUBMIT_BAR_CLASS = 'submit-bar flex flex-wrap gap-3 max-md:sticky max-md:bottom-[var(--keyboard-inset,0px)] max-md:z-10 max-md:-mx-5 max-md:border-t-2 max-md:px-5 max-md:py-3 max-md:[&>button]:flex-1 max-md:[&>button]:px-3'
 const REMOVE_BUTTON_CLASS = 'min-h-12 rounded-xl border-2 border-red-700 bg-white px-5 py-2 font-bold text-red-900 disabled:opacity-60'
+
+// Android shrinks the page when the keyboard opens (interactive-widget in index.html). iOS only covers it,
+// so the covered height is published for the elements pinned to the bottom.
+function useKeyboardInset() {
+  useEffect(() => {
+    const viewport = window.visualViewport
+    if (!viewport) return undefined
+    const root = document.documentElement
+    const update = () => {
+      // Zooming in also shrinks the visual viewport, without any keyboard.
+      const covered = viewport.scale > 1 ? 0 : root.clientHeight - viewport.height - viewport.offsetTop
+      root.style.setProperty('--keyboard-inset', `${Math.max(0, Math.round(covered))}px`)
+    }
+    update()
+    viewport.addEventListener('resize', update)
+    viewport.addEventListener('scroll', update)
+    return () => {
+      viewport.removeEventListener('resize', update)
+      viewport.removeEventListener('scroll', update)
+      root.style.removeProperty('--keyboard-inset')
+    }
+  }, [])
+}
 
 function Feedback({ value }) {
   if (!value) return null
@@ -1187,7 +1215,7 @@ function SharedProfile({ caregiverId, onClose }) {
 
       <form className="mt-6 border-t-2 border-sky-200 pt-5" onSubmit={handleProfileSave} aria-labelledby="shared-details-title">
         <h3 id="shared-details-title" className="text-xl font-bold">Dados do perfil</h3>
-        <div className="mt-3 grid gap-4 sm:grid-cols-2">
+        <div className={`mt-3 ${FORM_COLUMNS_CLASS}`}>
           <label>
             <span className="block font-semibold">Nome de apresentação</span>
             <input className={FIELD_CLASS} name="displayName" defaultValue={profile.displayName} maxLength={120} required />
@@ -1202,7 +1230,9 @@ function SharedProfile({ caregiverId, onClose }) {
             <span className="mt-1 block text-sm text-slate-700">Indique apenas bairro ou paróquia, não a morada.</span>
           </label>
         </div>
-        <button className={`mt-4 ${PRIMARY_BUTTON_CLASS}`} type="submit" disabled={saving}>Guardar perfil</button>
+        <div className={`mt-4 ${SUBMIT_BAR_CLASS} border-sky-200 bg-sky-50`}>
+          <button className={PRIMARY_BUTTON_CLASS} type="submit" disabled={saving}>Guardar perfil</button>
+        </div>
         <Feedback value={feedback.profile} />
       </form>
 
@@ -1242,7 +1272,7 @@ function SharedProfile({ caregiverId, onClose }) {
           </label>
           <fieldset className="mt-3">
             <legend className="font-semibold">Necessidades de acessibilidade</legend>
-            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <div className="mt-2 grid gap-2 md:grid-cols-2">
               {ACCESSIBILITY_TAGS.map(([tag, label]) => (
                 <label key={tag} className="flex min-h-12 items-center gap-3 rounded-xl border-2 border-slate-400 bg-white px-4 py-2">
                   <input
@@ -1257,7 +1287,7 @@ function SharedProfile({ caregiverId, onClose }) {
               ))}
             </div>
           </fieldset>
-          <div className="mt-4 flex flex-wrap gap-3">
+          <div className={`mt-4 ${SUBMIT_BAR_CLASS} border-sky-200 bg-sky-50`}>
             <button className={PRIMARY_BUTTON_CLASS} type="submit" disabled={saving}>
               {recipient ? 'Guardar pessoa' : 'Adicionar pessoa'}
             </button>
@@ -1304,7 +1334,7 @@ function SharedProfile({ caregiverId, onClose }) {
           <h4 id="shared-contact-title" className="text-lg font-bold">
             {contact ? `Editar ${contact.displayName}` : 'Adicionar contacto de emergência'}
           </h4>
-          <div className="mt-2 grid gap-4 sm:grid-cols-2">
+          <div className={`mt-2 ${FORM_COLUMNS_CLASS}`}>
             <label>
               <span className="block font-semibold">Nome do contacto</span>
               <input className={FIELD_CLASS} name="displayName" defaultValue={contact?.displayName ?? ''} maxLength={120} required />
@@ -1313,19 +1343,19 @@ function SharedProfile({ caregiverId, onClose }) {
               <span className="block font-semibold">Telefone do contacto</span>
               <input className={FIELD_CLASS} name="phoneNumber" type="tel" defaultValue={contact?.phoneNumber ?? ''} maxLength={40} required />
             </label>
-            <label className="sm:col-span-2">
+            <label className="md:col-span-2">
               <span className="block font-semibold">Relação (opcional)</span>
               <input className={FIELD_CLASS} name="relationship" defaultValue={contact?.relationship ?? ''} placeholder="Ex.: Filha, vizinho" maxLength={60} />
             </label>
-            <label className="sm:col-span-2">
+            <label className="md:col-span-2">
               <span className="block font-semibold">Email (opcional)</span>
               <input className={FIELD_CLASS} name="email" type="email" defaultValue={contact?.email ?? ''} maxLength={320} aria-describedby="shared-contact-email-hint" />
             </label>
-            <p id="shared-contact-email-hint" className="text-sm text-slate-700 sm:col-span-2">
+            <p id="shared-contact-email-hint" className="text-sm text-slate-700 md:col-span-2">
               Use o email da conta desta pessoa no CareBnB para que ela possa aceitar ou recusar os pedidos.
             </p>
           </div>
-          <div className="mt-4 flex flex-wrap gap-3">
+          <div className={`mt-4 ${SUBMIT_BAR_CLASS} border-sky-200 bg-sky-50`}>
             <button className={PRIMARY_BUTTON_CLASS} type="submit" disabled={saving}>
               {contact ? 'Guardar contacto' : 'Adicionar contacto'}
             </button>
@@ -1931,7 +1961,7 @@ function AssistedProfileSetup({ accountEmail, profile, profileStatus, onProfileC
           <p className="mt-2 text-slate-800">
             Estes dados ajudam a apresentar a zona de pesquisa e a identificar o cuidador nos pedidos de apoio.
           </p>
-          <form aria-label="Dados básicos do cuidador" className="mt-4 grid gap-4 sm:grid-cols-2" onSubmit={handleBasicProfileSubmit}>
+          <form aria-label="Dados básicos do cuidador" className={`mt-4 ${FORM_COLUMNS_CLASS}`} onSubmit={handleBasicProfileSubmit}>
             <label>
               <span className="block font-semibold">Nome de apresentação</span>
               <input
@@ -1960,7 +1990,7 @@ function AssistedProfileSetup({ accountEmail, profile, profileStatus, onProfileC
                 required
               />
             </label>
-            <div className="sm:col-span-2">
+            <div className="md:col-span-2">
               <label>
                 <span className="block font-semibold">Zona aproximada</span>
                 <input
@@ -1980,7 +2010,7 @@ function AssistedProfileSetup({ accountEmail, profile, profileStatus, onProfileC
                 Indique apenas bairro ou paróquia, não a morada.
               </p>
             </div>
-            <label className="flex min-h-12 items-start gap-3 rounded-xl border-2 border-emerald-700 bg-white p-3 sm:col-span-2">
+            <label className="flex min-h-12 items-start gap-3 rounded-xl border-2 border-emerald-700 bg-white p-3 md:col-span-2">
               <input
                 className="mt-1 h-6 w-6 shrink-0"
                 type="checkbox"
@@ -1989,7 +2019,7 @@ function AssistedProfileSetup({ accountEmail, profile, profileStatus, onProfileC
               />
               <span className="font-semibold">O cuidador autoriza guardar estes dados na sua conta</span>
             </label>
-            <div className="sm:col-span-2">
+            <div className={`${SUBMIT_BAR_CLASS} border-emerald-200 bg-emerald-50 md:col-span-2`}>
               <button
                 className="min-h-12 rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:opacity-60"
                 type="submit"
@@ -2051,7 +2081,7 @@ function AssistedProfileSetup({ accountEmail, profile, profileStatus, onProfileC
 
           <form aria-label="Adicionar contacto de emergência" className="mt-6 border-t-2 border-emerald-200 pt-5" onSubmit={handleAssistedContactSubmit}>
             <h3 className="text-xl font-bold">Adicionar contacto de emergência</h3>
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <div className={`mt-4 ${FORM_COLUMNS_CLASS}`}>
               <label>
                 <span className="block font-semibold">Nome do contacto</span>
                 <input
@@ -2095,17 +2125,19 @@ function AssistedProfileSetup({ accountEmail, profile, profileStatus, onProfileC
                   maxLength={320}
                 />
               </label>
-              <p id="assisted-contact-email-hint" className="text-sm text-slate-700 sm:col-span-2">
+              <p id="assisted-contact-email-hint" className="text-sm text-slate-700 md:col-span-2">
                 Use o email da conta de rede de apoio desta pessoa no CareBnB para que ela possa aceitar ou recusar os pedidos.
               </p>
             </div>
-            <button
-              className="mt-4 min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 disabled:opacity-60"
-              type="submit"
-              disabled={saving || removingId !== null}
-            >
-              {saving ? 'A guardar...' : 'Adicionar contacto'}
-            </button>
+            <div className={`mt-4 ${SUBMIT_BAR_CLASS} border-emerald-200 bg-emerald-50`}>
+              <button
+                className="min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 disabled:opacity-60"
+                type="submit"
+                disabled={saving || removingId !== null}
+              >
+                {saving ? 'A guardar...' : 'Adicionar contacto'}
+              </button>
+            </div>
           </form>
 
           <div className="mt-6 flex flex-wrap gap-3">
@@ -2194,6 +2226,7 @@ function AssistedProfileSetup({ accountEmail, profile, profileStatus, onProfileC
 }
 
 export default function App() {
+  useKeyboardInset()
   const [authUser, setAuthUser] = useState(null)
   const [activeView, setActiveView] = useState(() => viewFromHash(window.location.hash))
   const [menuOpen, setMenuOpen] = useState(false)
@@ -3324,7 +3357,7 @@ export default function App() {
               <p className="mt-2 text-slate-700">
                 As permissões são verificadas pelo servidor quando utiliza cada funcionalidade.
               </p>
-              <form className="mt-4 grid gap-4 sm:grid-cols-[1fr_1fr_auto]" onSubmit={handleLogin}>
+              <form className="mt-4 flex flex-col gap-4 md:grid md:grid-cols-[1fr_1fr_auto]" onSubmit={handleLogin}>
                 <label>
                   <span className="block font-semibold">Email</span>
                   <input
@@ -3347,13 +3380,15 @@ export default function App() {
                     required
                   />
                 </label>
-                <button
-                  className="min-h-12 self-end rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 disabled:opacity-60"
-                  type="submit"
-                  disabled={authLoading}
-                >
-                  {authLoading ? 'A entrar...' : 'Entrar'}
-                </button>
+                <div className={`${SUBMIT_BAR_CLASS} border-sky-200 bg-sky-50 md:self-end`}>
+                  <button
+                    className="min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 disabled:opacity-60"
+                    type="submit"
+                    disabled={authLoading}
+                  >
+                    {authLoading ? 'A entrar...' : 'Entrar'}
+                  </button>
+                </div>
               </form>
               {authError ? <p className="mt-4 font-semibold text-red-950" role="alert">{authError}</p> : null}
             </section>
@@ -3386,11 +3421,11 @@ export default function App() {
               ? `Um toque pesquisa na sua zona: ${careProfile.coarseLocation}.`
               : 'Um toque pesquisa em todas as zonas.'}
           </p>
-          <div className="mt-4 grid gap-3 min-[360px]:grid-cols-2 sm:grid-cols-3">
+          <div className="mt-4 grid gap-3 min-[360px]:grid-cols-2 md:grid-cols-3">
             {QUICK_SERVICE_FILTERS.map(([serviceType, label]) => (
               <button
                 key={serviceType}
-                className="min-h-16 rounded-xl bg-sky-800 px-1 py-3 text-lg font-bold text-white last:min-[360px]:max-sm:col-span-2 hover:bg-sky-900"
+                className="min-h-16 rounded-xl bg-sky-800 px-1 py-3 text-lg font-bold text-white last:min-[360px]:max-md:col-span-2 hover:bg-sky-900"
                 onClick={() => runSearch({
                   nextType: serviceType,
                   zone: careProfile?.coarseLocation ?? '',
@@ -4007,7 +4042,7 @@ export default function App() {
             Configurar com ajuda de um familiar (configuração acompanhada)
           </a>
 
-          <form className="mt-4 grid gap-4 sm:grid-cols-2" onSubmit={handleProfileSubmit}>
+          <form className={`mt-4 ${FORM_COLUMNS_CLASS}`} onSubmit={handleProfileSubmit}>
             <label>
               <span className="block font-semibold">Nome de apresentação</span>
               <input
@@ -4041,13 +4076,15 @@ export default function App() {
               />
               <span className="mt-1 block text-sm text-slate-700">Indique apenas bairro ou paróquia, não a morada.</span>
             </label>
-            <button
-              className="min-h-12 self-end rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:opacity-60 sm:col-span-2"
-              type="submit"
-              disabled={profileLoading}
-            >
-              {profileLoading ? 'A guardar...' : careProfile ? 'Atualizar perfil' : 'Criar perfil'}
-            </button>
+            <div className={`${SUBMIT_BAR_CLASS} border-emerald-200 bg-emerald-50 md:col-span-2`}>
+              <button
+                className="min-h-12 flex-1 rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:opacity-60"
+                type="submit"
+                disabled={profileLoading}
+              >
+                {profileLoading ? 'A guardar...' : careProfile ? 'Atualizar perfil' : 'Criar perfil'}
+              </button>
+            </div>
           </form>
 
           {profileError ? <p className="mt-4 font-semibold text-red-950" role="alert">{profileError}</p> : null}
@@ -4073,7 +4110,7 @@ export default function App() {
               </label>
               <fieldset className="mt-4">
                 <legend className="font-semibold">Tags de acessibilidade</legend>
-                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                <div className="mt-2 grid gap-2 md:grid-cols-2">
                   {ACCESSIBILITY_TAGS.map(([tag, label]) => (
                     <label key={tag} className="flex min-h-12 items-center gap-3 rounded-xl border-2 border-slate-400 bg-white px-4 py-2">
                       <input
@@ -4087,21 +4124,23 @@ export default function App() {
                   ))}
                 </div>
               </fieldset>
-              <button
-                className="mt-4 min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900"
-                type="submit"
-              >
-                {editingRecipientId ? 'Guardar alterações' : 'Adicionar pessoa'}
-              </button>
-              {editingRecipientId ? (
+              <div className={`mt-4 ${SUBMIT_BAR_CLASS} border-emerald-200 bg-emerald-50`}>
                 <button
-                  className="ml-3 min-h-12 rounded-xl border-2 border-slate-600 px-6 py-3 text-lg font-bold hover:bg-white"
-                  type="button"
-                  onClick={resetRecipientForm}
+                  className="min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900"
+                  type="submit"
                 >
-                  Cancelar
+                  {editingRecipientId ? 'Guardar alterações' : 'Adicionar pessoa'}
                 </button>
-              ) : null}
+                {editingRecipientId ? (
+                  <button
+                    className="min-h-12 rounded-xl border-2 border-slate-600 px-6 py-3 text-lg font-bold hover:bg-white"
+                    type="button"
+                    onClick={resetRecipientForm}
+                  >
+                    Cancelar
+                  </button>
+                ) : null}
+              </div>
               {recipientError ? <p className="mt-3 font-semibold text-red-950" role="alert">{recipientError}</p> : null}
               {recipientSuccess ? <p className="mt-3 font-semibold text-emerald-950" role="status">{recipientSuccess}</p> : null}
             </form>
@@ -4153,7 +4192,7 @@ export default function App() {
               <p className="mt-2 text-slate-800">
                 Guarde quem deve ser contactado rapidamente se a sua rotina de apoio falhar.
               </p>
-              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <div className={`mt-4 ${FORM_COLUMNS_CLASS}`}>
                 <label>
                   <span className="block font-semibold">Nome</span>
                   <input
@@ -4175,7 +4214,7 @@ export default function App() {
                     required
                   />
                 </label>
-                <label className="sm:col-span-2">
+                <label className="md:col-span-2">
                   <span className="block font-semibold">Relação (opcional)</span>
                   <input
                     className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
@@ -4185,7 +4224,7 @@ export default function App() {
                     maxLength={60}
                   />
                 </label>
-                <label className="sm:col-span-2">
+                <label className="md:col-span-2">
                   <span className="block font-semibold">Email (opcional)</span>
                   <input
                     aria-describedby="contact-email-hint"
@@ -4196,25 +4235,27 @@ export default function App() {
                     type="email"
                   />
                 </label>
-                <p id="contact-email-hint" className="text-sm text-slate-700 sm:col-span-2">
+                <p id="contact-email-hint" className="text-sm text-slate-700 md:col-span-2">
                   Use o email da conta desta pessoa no CareBnB para que ela possa aceitar ou recusar os seus pedidos.
                 </p>
               </div>
-              <button
-                className="mt-4 min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900"
-                type="submit"
-              >
-                {editingContactId ? 'Guardar alterações' : 'Adicionar contacto'}
-              </button>
-              {editingContactId ? (
+              <div className={`mt-4 ${SUBMIT_BAR_CLASS} border-emerald-200 bg-emerald-50`}>
                 <button
-                  className="ml-3 min-h-12 rounded-xl border-2 border-slate-600 px-6 py-3 text-lg font-bold hover:bg-white"
-                  type="button"
-                  onClick={resetContactForm}
+                  className="min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900"
+                  type="submit"
                 >
-                  Cancelar
+                  {editingContactId ? 'Guardar alterações' : 'Adicionar contacto'}
                 </button>
-              ) : null}
+                {editingContactId ? (
+                  <button
+                    className="min-h-12 rounded-xl border-2 border-slate-600 px-6 py-3 text-lg font-bold hover:bg-white"
+                    type="button"
+                    onClick={resetContactForm}
+                  >
+                    Cancelar
+                  </button>
+                ) : null}
+              </div>
               {contactError ? <p className="mt-3 font-semibold text-red-950" role="alert">{contactError}</p> : null}
               {contactSuccess ? <p className="mt-3 font-semibold text-emerald-950" role="status">{contactSuccess}</p> : null}
             </form>
@@ -4277,7 +4318,7 @@ export default function App() {
                 Indique uma tarefa prática, uma zona aproximada e quando precisa de ajuda.
                 Não inclua diagnósticos, informação clínica ou uma morada.
               </p>
-              <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className={`mt-4 ${FORM_COLUMNS_CLASS}`}>
                 <label>
                   <span className="block font-semibold">O que é necessário?</span>
                   <select
@@ -4338,13 +4379,15 @@ export default function App() {
                   Adicione primeiro um contacto de emergência ao perfil para enviar um pedido.
                 </p>
               ) : null}
-              <button
-                className="mt-4 min-h-12 rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-60"
-                type="submit"
-                disabled={supportRequestLoading || !careProfile.emergencyContacts?.length}
-              >
-                {supportRequestLoading ? 'A enviar pedido...' : 'Enviar pedido de apoio'}
-              </button>
+              <div className={`mt-4 ${SUBMIT_BAR_CLASS} border-emerald-200 bg-emerald-50`}>
+                <button
+                  className="min-h-12 rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-60"
+                  type="submit"
+                  disabled={supportRequestLoading || !careProfile.emergencyContacts?.length}
+                >
+                  {supportRequestLoading ? 'A enviar pedido...' : 'Enviar pedido de apoio'}
+                </button>
+              </div>
               {supportRequestError ? (
                 <p className="mt-3 font-semibold text-red-950" role="alert">{supportRequestError}</p>
               ) : null}

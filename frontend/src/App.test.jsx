@@ -2690,4 +2690,88 @@ describe('App', () => {
       expect(saves[0].status).toBe('CLOSED')
     })
   })
+
+  // jsdom does no layout: how the forms look on a phone is covered by e2e/mobile-forms.spec.js.
+  describe('forms and dashboard on mobile (US43)', () => {
+    const keyboardInset = () => document.documentElement.style.getPropertyValue('--keyboard-inset')
+
+    function stubVisualViewport(values) {
+      const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0, scale: 1 }, values)
+      vi.stubGlobal('visualViewport', viewport)
+      vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(800)
+      return (next, type = 'resize') => {
+        Object.assign(viewport, next)
+        viewport.dispatchEvent(new Event(type))
+      }
+    }
+
+    beforeEach(() => {
+      global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => services })
+    })
+
+    afterEach(() => {
+      cleanup()
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    })
+
+    it('publishes the height covered by the keyboard and clears it when the keyboard closes', async () => {
+      const change = stubVisualViewport()
+      const { unmount } = render(<App />)
+      await screen.findByText('Farmácia da Boavista')
+      expect(keyboardInset()).toBe('0px')
+
+      change({ height: 500 })
+      expect(keyboardInset()).toBe('300px')
+      change({ offsetTop: 120 }, 'scroll')
+      expect(keyboardInset()).toBe('180px')
+      change({ height: 800, offsetTop: 0 })
+      expect(keyboardInset()).toBe('0px')
+
+      unmount()
+      expect(keyboardInset()).toBe('')
+      change({ height: 500 })
+      expect(keyboardInset()).toBe('')
+    })
+
+    it('does not mistake zooming in, or a page already resized, for a keyboard', async () => {
+      const change = stubVisualViewport()
+      render(<App />)
+      await screen.findByText('Farmácia da Boavista')
+
+      change({ height: 400, scale: 2 })
+      expect(keyboardInset()).toBe('0px')
+      change({ height: 810, scale: 1 })
+      expect(keyboardInset()).toBe('0px')
+    })
+
+    it('works in a browser without the visual viewport API', async () => {
+      vi.stubGlobal('visualViewport', undefined)
+      render(<App />)
+      expect(await screen.findByText('Farmácia da Boavista')).toBeInTheDocument()
+      expect(keyboardInset()).toBe('')
+    })
+
+    it('pins the submit button of every caregiver form within its own form', async () => {
+      await openDashboard({ profile: dashboardProfile })
+      await openNetworkPage()
+
+      for (const name of ['Atualizar perfil', 'Adicionar pessoa', 'Adicionar contacto', 'Enviar pedido de apoio']) {
+        const button = screen.getByRole('button', { name })
+        const bar = button.closest('.submit-bar')
+        expect(bar).not.toBeNull()
+        expect(bar.parentElement).toBe(button.form)
+      }
+    })
+
+    it('keeps the cancel action next to the submit button while editing a contact', async () => {
+      await openDashboard({ profile: dashboardProfile })
+      await openNetworkPage()
+      fireEvent.click(screen.getByRole('button', { name: 'Editar' }))
+
+      const bar = screen.getByRole('button', { name: 'Guardar alterações' }).closest('.submit-bar')
+      fireEvent.click(within(bar).getByRole('button', { name: 'Cancelar' }))
+      expect(screen.getByRole('button', { name: 'Adicionar contacto' })).toBeInTheDocument()
+    })
+  })
 })
