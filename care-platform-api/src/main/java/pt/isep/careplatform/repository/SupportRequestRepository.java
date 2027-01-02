@@ -5,9 +5,12 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import pt.isep.careplatform.entity.District;
 import pt.isep.careplatform.entity.SupportRequest;
 import pt.isep.careplatform.entity.SupportRequestAudience;
 import pt.isep.careplatform.entity.SupportRequestStatus;
+import pt.isep.careplatform.entity.SupportTaskCategory;
 
 import java.time.Instant;
 import java.util.Collection;
@@ -48,4 +51,31 @@ public interface SupportRequestRepository extends JpaRepository<SupportRequest, 
 
     long countByCaregiver_IdAndAudienceAndStatusAndNeededAtAfter(
             UUID caregiverId, SupportRequestAudience audience, SupportRequestStatus status, Instant now);
+
+    /** US49: the volunteer requests a volunteer accepted. */
+    @EntityGraph(attributePaths = "caregiver")
+    List<SupportRequest>
+            findByRespondedBy_EmailIgnoreCaseAndAudienceAndStatusInAndNeededAtAfterOrderByNeededAtAscIdAsc(
+                    String email,
+                    SupportRequestAudience audience,
+                    Collection<SupportRequestStatus> statuses,
+                    Instant neededAfter);
+
+    /** US48: open volunteer requests matching a volunteer's district and support types. */
+    @Query("""
+            SELECT r FROM SupportRequest r
+            WHERE r.audience = :audience
+              AND r.status = :status
+              AND r.neededAt > :now
+              AND r.district = :district
+              AND r.taskCategory IN :categories
+            ORDER BY r.neededAt ASC, r.createdAt ASC, r.id ASC
+            """)
+    List<SupportRequest> findAvailableForVolunteers(
+            @Param("audience") SupportRequestAudience audience,
+            @Param("status") SupportRequestStatus status,
+            @Param("now") Instant now,
+            @Param("district") District district,
+            @Param("categories") Collection<SupportTaskCategory> categories
+    );
 }

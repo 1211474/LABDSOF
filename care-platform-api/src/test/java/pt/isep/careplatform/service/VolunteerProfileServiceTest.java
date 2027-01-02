@@ -51,7 +51,9 @@ class VolunteerProfileServiceTest {
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
         VolunteerProfileResponse response = service.create("ines@example.com", new VolunteerProfileRequest(
-                "PORTO", Set.of("COMPANIONSHIP", "SHOPPING"), true
+                "PORTO", Set.of("COMPANIONSHIP", "SHOPPING"), true,
+                null,
+                null
         ));
 
         assertThat(response.district()).isEqualTo(District.PORTO);
@@ -67,7 +69,7 @@ class VolunteerProfileServiceTest {
     void createRejectsMissingUserNonVolunteerAndDuplicates() {
         when(userRepository.findByEmailIgnoreCase("missing@example.com")).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.create("missing@example.com",
-                new VolunteerProfileRequest("PORTO", Set.of("SHOPPING"), true)))
+                new VolunteerProfileRequest("PORTO", Set.of("SHOPPING"), true, null, null)))
                 .isInstanceOf(ResponseStatusException.class)
                 .extracting(ex -> ((ResponseStatusException) ex).getStatusCode())
                 .isEqualTo(HttpStatus.UNAUTHORIZED);
@@ -75,7 +77,7 @@ class VolunteerProfileServiceTest {
         User caregiver = new User("ana@example.com", "hash", UserRole.CAREGIVER);
         when(userRepository.findByEmailIgnoreCase("ana@example.com")).thenReturn(Optional.of(caregiver));
         assertThatThrownBy(() -> service.create("ana@example.com",
-                new VolunteerProfileRequest("PORTO", Set.of("SHOPPING"), true)))
+                new VolunteerProfileRequest("PORTO", Set.of("SHOPPING"), true, null, null)))
                 .isInstanceOf(ResponseStatusException.class)
                 .extracting(ex -> ((ResponseStatusException) ex).getStatusCode())
                 .isEqualTo(HttpStatus.FORBIDDEN);
@@ -87,7 +89,7 @@ class VolunteerProfileServiceTest {
                         volunteer, District.PORTO, Set.of(VolunteerSupportType.SHOPPING), false, Instant.now()
                 )));
         assertThatThrownBy(() -> service.create("ines@example.com",
-                new VolunteerProfileRequest("PORTO", Set.of("SHOPPING"), true)))
+                new VolunteerProfileRequest("PORTO", Set.of("SHOPPING"), true, null, null)))
                 .isInstanceOf(ResponseStatusException.class)
                 .extracting(ex -> ((ResponseStatusException) ex).getStatusCode())
                 .isEqualTo(HttpStatus.CONFLICT);
@@ -108,7 +110,7 @@ class VolunteerProfileServiceTest {
                 .isEqualTo(HttpStatus.FORBIDDEN);
 
         VolunteerProfileResponse updated = service.update("ines@example.com", profileId,
-                new VolunteerProfileRequest("BRAGA", Set.of("COMPANIONSHIP"), false));
+                new VolunteerProfileRequest("BRAGA", Set.of("COMPANIONSHIP"), false, null, null));
         assertThat(updated.district()).isEqualTo(District.BRAGA);
         assertThat(updated.notificationsEnabled()).isFalse();
         assertThat(updated.supportTypes()).containsExactly(VolunteerSupportType.COMPANIONSHIP);

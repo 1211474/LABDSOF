@@ -48,6 +48,13 @@ public class VolunteerProfile {
     @Column(name = "vetting_status", nullable = false, length = 20)
     private VolunteerVettingStatus vettingStatus;
 
+    /** Shared only with the caregivers whose requests this volunteer accepts (US49). */
+    @Column(name = "display_name", length = 120)
+    private String displayName;
+
+    @Column(name = "phone_number", length = 40)
+    private String phoneNumber;
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
@@ -97,6 +104,18 @@ public class VolunteerProfile {
         return updatedAt;
     }
 
+    public String getDisplayName() {
+        return displayName;
+    }
+
+    public String getPhoneNumber() {
+        return phoneNumber;
+    }
+
+    public boolean hasContactDetails() {
+        return displayName != null && phoneNumber != null;
+    }
+
     public boolean isEligibleForRequests() {
         return vettingStatus == VolunteerVettingStatus.APPROVED && notificationsEnabled;
     }
@@ -111,6 +130,16 @@ public class VolunteerProfile {
         this.supportTypes = new HashSet<>(supportTypes);
         this.notificationsEnabled = notificationsEnabled;
         this.updatedAt = now;
+    }
+
+    /** Null keeps the current value, so a volunteer can never become unreachable after accepting. */
+    public void updateContactDetails(String displayName, String phoneNumber) {
+        if (displayName != null) {
+            this.displayName = displayName.trim();
+        }
+        if (phoneNumber != null) {
+            this.phoneNumber = phoneNumber.trim();
+        }
     }
 
     public void setVettingStatus(VolunteerVettingStatus vettingStatus, Instant now) {

@@ -4,6 +4,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import pt.isep.careplatform.dto.ContactDetailsResponse;
 import pt.isep.careplatform.dto.SupportRequestRequest;
 import pt.isep.careplatform.dto.SupportRequestResponse;
 import pt.isep.careplatform.dto.SupportRequestBatchRequest;
@@ -19,10 +20,12 @@ import pt.isep.careplatform.entity.SupportRequestAudience;
 import pt.isep.careplatform.entity.SupportRequestBatch;
 import pt.isep.careplatform.entity.SupportRequestStatus;
 import pt.isep.careplatform.entity.SupportTaskCategory;
+import pt.isep.careplatform.entity.VolunteerProfile;
 import pt.isep.careplatform.repository.CaregiverRepository;
 import pt.isep.careplatform.repository.EmergencyContactRepository;
 import pt.isep.careplatform.repository.NotificationOutboxRepository;
 import pt.isep.careplatform.repository.SupportRequestRepository;
+import pt.isep.careplatform.repository.VolunteerProfileRepository;
 import pt.isep.careplatform.repository.SupportRequestBatchRepository;
 
 import java.nio.charset.StandardCharsets;
@@ -31,6 +34,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.HashSet;
 import java.util.ArrayList;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -44,6 +48,7 @@ public class SupportRequestService {
     private final SupportRequestRepository supportRequestRepository;
     private final SupportRequestBatchRepository supportRequestBatchRepository;
     private final NotificationOutboxRepository outboxRepository;
+    private final VolunteerProfileRepository volunteerProfileRepository;
     private final Clock clock;
 
     public SupportRequestService(
@@ -52,6 +57,7 @@ public class SupportRequestService {
             SupportRequestRepository supportRequestRepository,
             SupportRequestBatchRepository supportRequestBatchRepository,
             NotificationOutboxRepository outboxRepository,
+            VolunteerProfileRepository volunteerProfileRepository,
             Clock clock
     ) {
         this.caregiverRepository = caregiverRepository;
@@ -59,6 +65,7 @@ public class SupportRequestService {
         this.supportRequestRepository = supportRequestRepository;
         this.supportRequestBatchRepository = supportRequestBatchRepository;
         this.outboxRepository = outboxRepository;
+        this.volunteerProfileRepository = volunteerProfileRepository;
         this.clock = clock;
     }
 
@@ -202,9 +209,9 @@ public class SupportRequestService {
     }
 
     /**
-     * Cancels an OPEN (unaccepted) or ACCEPTED request owned by the caregiver (US50). If it has a
-     * recipient contact, also enqueues a cancellation notification in the same transaction and suppresses any initial notification
-     * still waiting to be sent. Repeating a cancellation is idempotent.
+     * Cancels an OPEN (unaccepted) or ACCEPTED request owned by the caregiver (US50). Also enqueues
+     * a cancellation notification to its contact, or to the volunteer who accepted it (US49), in the
+     * same transaction and suppresses any initial notification still waiting to be sent. Repeating a cancellation is idempotent.
      */
     @Transactional
     public SupportRequestResponse cancel(String email, UUID id) {
@@ -236,8 +243,9 @@ public class SupportRequestService {
     }
 
     private void enqueueCancellationNotification(SupportRequest request, boolean hadAssignedVolunteer, Instant now) {
-        // Nobody to tell: a volunteer request (US46), or one whose contact was removed.
-        if (request.getRecipientContact() == null
+        String destination = cancellationDestination(request, hadAssignedVolunteer);
+        // Nobody to tell: a volunteer request no one accepted (US46), or one whose contact was removed.
+        if (destination == null
                 || outboxRepository.existsBySupportRequest_IdAndKind(request.getId(), NotificationKind.REQUEST_CANCELLED)) {
             return;
         }
@@ -253,18 +261,41 @@ public class SupportRequestService {
         outboxRepository.save(new NotificationOutbox(
                 request,
                 deliveryKey,
-                request.getRecipientContact().getPhoneNumber(),
+                destination,
                 message,
                 now,
                 NotificationKind.REQUEST_CANCELLED
         ));
     }
 
+    private String cancellationDestination(SupportRequest request, boolean wasAccepted) {
+        if (request.getAudience() == SupportRequestAudience.VOLUNTEERS) {
+            return wasAccepted
+                    ? acceptingVolunteer(request).map(VolunteerProfile::getPhoneNumber).orElse(null)
+                    : null;
+        }
+        return request.getRecipientContact() == null ? null : request.getRecipientContact().getPhoneNumber();
+    }
+
+    private Optional<VolunteerProfile> acceptingVolunteer(SupportRequest request) {
+        return volunteerProfileRepository.findByUser_Id(request.getRespondedBy().getId());
+    }
+
+    private ContactDetailsResponse volunteerContact(SupportRequest request) {
+        if (request.getAudience() != SupportRequestAudience.VOLUNTEERS
+                || request.getStatus() != SupportRequestStatus.ACCEPTED) {
+            return null;
+        }
+        return acceptingVolunteer(request)
+                .map(profile -> new ContactDetailsResponse(profile.getDisplayName(), profile.getPhoneNumber()))
+                .orElse(null);
+    }
+
     private SupportRequestResponse toResponse(SupportRequest request) {
         NotificationOutbox outbox = outboxRepository.findBySupportRequest_IdAndKind(
                         request.getId(), NotificationKind.REQUEST_CREATED)
                 .orElse(null);
-        return SupportRequestResponse.from(request, outbox);
+        return SupportRequestResponse.from(request, outbox, volunteerContact(request));
     }
 
     private String buildMessage(

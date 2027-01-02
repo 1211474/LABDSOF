@@ -20,6 +20,9 @@ import {
   revokeProfileAccess,
   unrelyOnService,
   fetchServiceAudit,
+  acceptVolunteerRequest,
+  fetchAcceptedVolunteerRequests,
+  fetchVolunteerInbox,
   fetchVolunteerProfile,
   setOrganisationVerification,
   removeProviderServiceInformation,
@@ -557,6 +560,67 @@ describe('service closure notifications (US32)', () => {
       message: 'Não foi possível deixar de acompanhar este serviço.',
       status: 404
     })
+  })
+})
+
+describe('accepting volunteer requests', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    window.localStorage.clear()
+  })
+
+  it('accepts a request and lists the accepted ones with the token', async () => {
+    window.localStorage.setItem('carebnb.token', 'volunteer-token')
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => [] })
+    const headers = expect.objectContaining({ Authorization: 'Bearer volunteer-token' })
+
+    await acceptVolunteerRequest('request-1')
+    expect(global.fetch).toHaveBeenLastCalledWith(
+      '/api/v1/volunteers/me/inbox/request-1/accept', expect.objectContaining({ method: 'PATCH', headers }))
+    await fetchAcceptedVolunteerRequests()
+    expect(global.fetch).toHaveBeenLastCalledWith(
+      '/api/v1/volunteers/me/accepted-requests', expect.objectContaining({ headers }))
+  })
+
+  it('keeps the HTTP status when the request was already taken', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 409, json: async () => ({}) })
+    await expect(acceptVolunteerRequest('request-1')).rejects.toMatchObject({ status: 409 })
+  })
+})
+
+describe('fetchVolunteerInbox', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    window.localStorage.clear()
+  })
+
+  it('loads the volunteer inbox with the authenticated token', async () => {
+    window.localStorage.setItem('carebnb.token', 'volunteer-token')
+    const inbox = {
+      newRequests: 1,
+      requests: [{
+        id: 'request-1',
+        supportType: 'SHOPPING',
+        district: 'PORTO',
+        districtLabel: 'Porto',
+        neededAt: '2027-01-01T10:00:00Z'
+      }]
+    }
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => inbox })
+
+    await expect(fetchVolunteerInbox()).resolves.toEqual(inbox)
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/v1/volunteers/me/inbox',
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer volunteer-token' })
+      })
+    )
+  })
+
+  it('keeps the HTTP status of a rejected inbox request', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 403, json: async () => ({}) })
+
+    await expect(fetchVolunteerInbox()).rejects.toMatchObject({ status: 403 })
   })
 })
 

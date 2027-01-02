@@ -16,6 +16,8 @@ public interface VolunteerProfileRepository extends JpaRepository<VolunteerProfi
 
     Optional<VolunteerProfile> findByUser_EmailIgnoreCase(String email);
 
+    Optional<VolunteerProfile> findByUser_Id(UUID userId);
+
     @Query("""
             SELECT v FROM VolunteerProfile v
             JOIN v.supportTypes s

@@ -612,7 +612,9 @@ When their usual network fails, a caregiver can ask the volunteers of a district
 - The request is listed, cancelled and expired like any other (US50). Responses for requests to contacts
   are unchanged; `audience`, `district` and `note` only appear on volunteer requests, whose
   `notification` is `null`.
-- **Not yet:** volunteers are not notified (US47), have no inbox (US48) and cannot accept (US49).
+- Available requests appear in the volunteer inbox (US48, on `#/voluntario`).
+- Once a volunteer accepts (US49), the response also has `volunteer`, with their name and phone.
+- **Not yet:** volunteers are not notified of new requests (US47).
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/support-requests/volunteers \
@@ -623,6 +625,65 @@ curl -X POST http://localhost:8080/api/v1/support-requests/volunteers \
 
 Flyway migration `V25__volunteer_support_requests.sql` adds `support_requests.audience` (existing rows
 are `CONTACT`), `district` and `note`.
+
+## Volunteer request inbox (US48)
+
+Volunteers open their default `#/voluntario` view to see how many new requests are available and the
+list of requests they can help with:
+
+- `GET /api/v1/volunteers/me/inbox` — `VOLUNTEER` role only (`401` unauthenticated, `403` other roles).
+  It returns `{ "newRequests": n, "requests": [...] }` where each request has only `id`,
+  `supportType`, `district`, `districtLabel`, `neededAt` and `createdAt`. The caregiver's name,
+  contact, address and note are never included. Requests are ordered by the soonest `neededAt`.
+- Only `OPEN` volunteer requests in the volunteer's district whose support type matches one of the
+  profile's support types and whose `neededAt` is still in the future are listed. A request accepted by
+  someone else, cancelled, expired or past due is no longer shown.
+- Per draft **ADR-014**, the inbox is empty unless the volunteer is eligible for requests
+  (`vettingStatus == APPROVED` and `notificationsEnabled == true`). A volunteer without a profile also
+  gets an empty inbox (`200`). Saving the profile refreshes the inbox in the UI.
+- The list has no caregiver identity or exact address and no document upload; request fields are
+  coarse tags only.
+
+```bash
+curl http://localhost:8080/api/v1/volunteers/me/inbox \
+  -H "Authorization: Bearer <volunteer-token>"
+```
+
+No new database migration is needed: the inbox query uses the existing `support_requests` columns
+from US46.
+
+## Accept a volunteer request (US49)
+
+On `#/voluntario`, an eligible volunteer can accept a request from the inbox. Only then do the two
+sides see each other's contact:
+
+- `PATCH /api/v1/volunteers/me/inbox/{id}/accept` returns the accepted request with the caregiver's name
+  and phone and the note. Repeating it is harmless for the volunteer who already has the request.
+- The caregiver sees the volunteer's name and phone, with a call link, in "Os meus pedidos de apoio".
+- `GET /api/v1/volunteers/me/accepted-requests` lists what the volunteer accepted, until 24 hours after
+  the agreed time.
+- If the caregiver cancels, both stop seeing the contact, the volunteer sees that the request was
+  cancelled, and a cancellation notification for them goes to the outbox.
+- Volunteers need a name and phone in their profile (`displayName` and `phoneNumber`, optional when
+  saving the profile). The caregiver's form and the volunteer's confirmation say what will be shared.
+
+| Status | When |
+| --- | --- |
+| `401` / `403` | No session / not a volunteer, or the volunteer is not eligible (not approved, or notifications off) |
+| `404` | Unknown request, or one the volunteer could not see in their inbox (other district or support type) |
+| `409` | Already accepted by someone else, cancelled, or past its time |
+| `422` | The volunteer's profile has no name or phone |
+
+There is still no way to approve volunteers in the application (draft ADR-014). For a local demo, after
+creating the volunteer's profile:
+
+```bash
+docker compose exec db psql -U careplatform -d careplatform \
+  -c "UPDATE volunteer_profiles SET vetting_status = 'APPROVED'"
+```
+
+Flyway migration `V29__volunteer_contact_details.sql` adds `volunteer_profiles.display_name` and
+`phone_number`.
 
 ## Support-request notifications (US14)
 

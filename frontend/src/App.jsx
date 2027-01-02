@@ -34,6 +34,9 @@ import {
   removeCareRecipient,
   removeEmergencyContact,
   revokeProfileAccess,
+  acceptVolunteerRequest,
+  fetchAcceptedVolunteerRequests,
+  fetchVolunteerInbox,
   fetchVolunteerProfile,
   removeProviderServiceInformation,
   setOrganisationVerification,
@@ -121,6 +124,8 @@ const VOLUNTEER_SUPPORT_TYPES = [
   ['MEAL_PREPARATION', 'Preparação de refeições'],
   ['OTHER_NON_MEDICAL', 'Outro apoio não médico']
 ]
+
+const VOLUNTEER_SUPPORT_TYPE_LABELS = Object.fromEntries(VOLUNTEER_SUPPORT_TYPES)
 
 const VOLUNTEER_VETTING_LABELS = {
   PENDING: 'Validação pendente',
@@ -1485,8 +1490,10 @@ function SharedProfile({ caregiverId, onClose }) {
   )
 }
 
-function VolunteerProfilePanel() {
+function VolunteerProfilePanel({ onSaved }) {
   const [profile, setProfile] = useState(null)
+  const [displayName, setDisplayName] = useState('')
+  const [phoneNumber, setPhoneNumber] = useState('')
   const [district, setDistrict] = useState('PORTO')
   const [supportTypes, setSupportTypes] = useState([])
   const [notificationsEnabled, setNotificationsEnabled] = useState(true)
@@ -1504,6 +1511,8 @@ function VolunteerProfilePanel() {
         const data = await fetchVolunteerProfile()
         if (!active) return
         setProfile(data)
+        setDisplayName(data.displayName ?? '')
+        setPhoneNumber(data.phoneNumber ?? '')
         setDistrict(data.district)
         setSupportTypes(data.supportTypes ?? [])
         setNotificationsEnabled(Boolean(data.notificationsEnabled))
@@ -1543,11 +1552,20 @@ function VolunteerProfilePanel() {
     setError('')
     setMessage('')
     try {
-      const payload = { district, supportTypes, notificationsEnabled }
+      const payload = {
+        // Left out while empty: they are only needed to accept requests (US49).
+        displayName: displayName.trim() || undefined,
+        phoneNumber: phoneNumber.trim() || undefined,
+        district,
+        supportTypes,
+        notificationsEnabled
+      }
       const saved = profile
         ? await updateVolunteerProfile(profile.id, payload)
         : await createVolunteerProfile(payload)
       setProfile(saved)
+      setDisplayName(saved.displayName ?? '')
+      setPhoneNumber(saved.phoneNumber ?? '')
       setDistrict(saved.district)
       setSupportTypes(saved.supportTypes ?? [])
       setNotificationsEnabled(Boolean(saved.notificationsEnabled))
@@ -1556,11 +1574,12 @@ function VolunteerProfilePanel() {
           ? 'Perfil de voluntário guardado com notificações ativas.'
           : 'Perfil de voluntário guardado. As notificações estão desativadas e não receberá novos pedidos.'
       )
+      onSaved?.(saved)
     } catch (saveError) {
       if (saveError.status === 403) {
         setError('Não tem permissão para editar este perfil de voluntário.')
       } else if (saveError.status === 400) {
-        setError('Verifique o distrito e os tipos de apoio selecionados.')
+        setError('Verifique o nome, o telefone, o distrito e os tipos de apoio selecionados.')
       } else {
         setError('Não foi possível guardar o perfil de voluntário.')
       }
@@ -1597,6 +1616,39 @@ function VolunteerProfilePanel() {
       {error ? <p className="mt-4 font-semibold text-red-950" role="alert">{error}</p> : null}
 
       <form className="mt-5 space-y-5" onSubmit={handleSubmit}>
+        <div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label>
+              <span className="block font-bold">Nome</span>
+              <input
+                aria-describedby="volunteer-contact-hint"
+                autoComplete="name"
+                className="mt-2 min-h-12 w-full rounded-xl border-2 border-slate-700 bg-white px-3 text-base"
+                maxLength={120}
+                onChange={(event) => setDisplayName(event.target.value)}
+                required={Boolean(profile?.displayName)}
+                value={displayName}
+              />
+            </label>
+            <label>
+              <span className="block font-bold">Telefone</span>
+              <input
+                aria-describedby="volunteer-contact-hint"
+                autoComplete="tel"
+                className="mt-2 min-h-12 w-full rounded-xl border-2 border-slate-700 bg-white px-3 text-base"
+                maxLength={40}
+                onChange={(event) => setPhoneNumber(event.target.value)}
+                required={Boolean(profile?.phoneNumber)}
+                type="tel"
+                value={phoneNumber}
+              />
+            </label>
+          </div>
+          <p className="mt-2 text-sm text-slate-700" id="volunteer-contact-hint">
+            Necessários para aceitar pedidos. Só são mostrados aos cuidadores cujos pedidos aceitar.
+          </p>
+        </div>
+
         <div>
           <label className="block font-bold" htmlFor="volunteer-district">Distrito ou região autónoma</label>
           <select
@@ -1654,6 +1706,196 @@ function VolunteerProfilePanel() {
   )
 }
 
+function volunteerAcceptErrorMessage(status) {
+  if (status === 409 || status === 404) return 'Este pedido já não está disponível. A lista foi atualizada.'
+  if (status === 422) return 'Indique o seu nome e telefone no perfil antes de aceitar pedidos.'
+  if (status === 401 || status === 403) return 'O seu perfil ou a sua sessão não permite aceitar este pedido.'
+  return 'Não foi possível aceitar o pedido. Tente novamente.'
+}
+
+function VolunteerInboxPanel({ refreshToken, onChanged }) {
+  const [acceptingId, setAcceptingId] = useState(null)
+  const [acceptError, setAcceptError] = useState('')
+  const [acceptMessage, setAcceptMessage] = useState('')
+  const [inbox, setInbox] = useState(null)
+  const [status, setStatus] = useState('loading')
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    async function load() {
+      setStatus('loading')
+      setError('')
+      try {
+        const data = await fetchVolunteerInbox()
+        if (!active) return
+        setInbox({
+          newRequests: data.newRequests ?? 0,
+          requests: data.requests ?? []
+        })
+        setStatus('ready')
+      } catch (loadError) {
+        if (!active) return
+        if (loadError.status === 403) {
+          setError('Não tem permissão para ver os pedidos de voluntários.')
+        } else {
+          setError('Não foi possível carregar os pedidos disponíveis.')
+        }
+        setStatus('error')
+      }
+    }
+    void load()
+    return () => {
+      active = false
+    }
+  }, [refreshToken])
+
+  async function handleAccept(request) {
+    if (!window.confirm('Aceitar este pedido? O seu nome e telefone serão mostrados ao cuidador, e verá os dele.')) return
+    setAcceptingId(request.id)
+    setAcceptError('')
+    setAcceptMessage('')
+    try {
+      await acceptVolunteerRequest(request.id)
+      setAcceptMessage('Pedido aceite. Ligue ao cuidador para combinar os detalhes.')
+      onChanged()
+    } catch (requestError) {
+      setAcceptError(volunteerAcceptErrorMessage(requestError.status))
+      if (requestError.status === 409 || requestError.status === 404) onChanged()
+    } finally {
+      setAcceptingId(null)
+    }
+  }
+
+  return (
+    <section className="mb-8 rounded-2xl border-2 border-sky-800 bg-sky-50 p-5" aria-labelledby="volunteer-inbox-title">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="volunteer-inbox-title" className="text-2xl font-bold">Pedidos de apoio disponíveis</h2>
+        {status === 'ready' ? (
+          <span
+            className="rounded-lg border-2 border-sky-800 bg-white px-3 py-1 font-bold text-sky-950"
+            data-testid="volunteer-inbox-counter"
+          >
+            {inbox.newRequests === 1 ? '1 pedido novo' : `${inbox.newRequests} pedidos novos`}
+          </span>
+        ) : null}
+      </div>
+
+      {acceptMessage ? <p className="mt-4 font-semibold text-emerald-950" role="status">{acceptMessage}</p> : null}
+      {acceptError ? <p className="mt-4 font-semibold text-red-950" role="alert">{acceptError}</p> : null}
+      {status === 'loading' ? (
+        <p className="mt-4" role="status">A carregar pedidos disponíveis...</p>
+      ) : null}
+      {status === 'error' ? (
+        <p className="mt-4 font-semibold text-red-950" role="alert">{error}</p>
+      ) : null}
+      {status === 'ready' && inbox.requests.length === 0 ? (
+        <p className="mt-4 text-slate-800">
+          De momento não há pedidos disponíveis para o seu distrito e tipos de apoio.
+        </p>
+      ) : null}
+      {status === 'ready' && inbox.requests.length > 0 ? (
+        <ul className="mt-4 space-y-3">
+          {inbox.requests.map((request) => (
+            <li className="rounded-xl border-2 border-sky-200 bg-white p-3" key={request.id}>
+              <p className="font-bold">
+                Tipo de apoio: {VOLUNTEER_SUPPORT_TYPE_LABELS[request.supportType] ?? request.supportType}
+              </p>
+              <p className="mt-1">Distrito: {request.districtLabel ?? request.district}</p>
+              <p className="mt-1">
+                Data e hora: {formatRequestDate(request.neededAt)}
+              </p>
+              <button
+                className="mt-3 min-h-12 rounded-xl bg-sky-800 px-5 py-2 font-bold text-white hover:bg-sky-900 disabled:opacity-60"
+                disabled={acceptingId !== null}
+                onClick={() => void handleAccept(request)}
+                type="button"
+              >
+                {acceptingId === request.id ? 'A aceitar...' : 'Aceitar pedido'}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  )
+}
+
+/** The name and phone that a caregiver and the volunteer who accepted see of each other (US49). */
+function SharedContact({ label, contact }) {
+  return (
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+      <p className="min-w-0 break-words font-semibold">{label}: {contact.displayName} · {contact.phoneNumber}</p>
+      <a
+        aria-label={`Ligar a ${contact.displayName}`}
+        className="inline-flex min-h-12 items-center rounded-xl bg-emerald-800 px-5 py-2 font-bold text-white hover:bg-emerald-900"
+        href={`tel:${contact.phoneNumber.replace(/[^+\d]/g, '')}`}
+      >
+        Ligar
+      </a>
+    </div>
+  )
+}
+
+function AcceptedVolunteerRequests({ refreshToken }) {
+  const [requests, setRequests] = useState([])
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    fetchAcceptedVolunteerRequests().then(
+      (data) => {
+        if (!active) return
+        setRequests(data)
+        setFailed(false)
+      },
+      () => {
+        if (active) setFailed(true)
+      }
+    )
+    return () => {
+      active = false
+    }
+  }, [refreshToken])
+
+  if (!failed && requests.length === 0) return null
+
+  return (
+    <section className="mb-8 rounded-2xl border-2 border-emerald-800 bg-emerald-50 p-5" aria-labelledby="volunteer-accepted-title">
+      <h2 id="volunteer-accepted-title" className="text-2xl font-bold">Pedidos que aceitou</h2>
+      {failed ? (
+        <p className="mt-4 font-semibold text-red-950" role="alert">Não foi possível carregar os pedidos que aceitou.</p>
+      ) : (
+        <ul className="mt-4 space-y-3">
+          {requests.map((request) => (
+            <li className="rounded-xl border-2 border-emerald-200 bg-white p-3" key={request.id}>
+              <p className="font-bold">{VOLUNTEER_SUPPORT_TYPE_LABELS[request.supportType] ?? request.supportType}</p>
+              <p className="mt-1">{request.districtLabel} · {formatRequestDate(request.neededAt)}</p>
+              {request.status === 'CANCELLED' ? (
+                <p className="mt-2 font-semibold text-red-950">O cuidador cancelou este pedido. Não precisa de comparecer.</p>
+              ) : null}
+              {request.note ? <p className="mt-1 break-words">Nota: {request.note}</p> : null}
+              {request.caregiver ? <SharedContact label="Cuidador" contact={request.caregiver} /> : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function VolunteerArea() {
+  const [refreshToken, setRefreshToken] = useState(0)
+  const refresh = () => setRefreshToken((current) => current + 1)
+  return (
+    <>
+      <VolunteerProfilePanel onSaved={refresh} />
+      <VolunteerInboxPanel refreshToken={refreshToken} onChanged={refresh} />
+      <AcceptedVolunteerRequests refreshToken={refreshToken} />
+    </>
+  )
+}
+
 function volunteerRequestErrorMessage(status) {
   if (status === 409) {
     return 'Atingiu o limite de 3 pedidos abertos a voluntários. Cancele um em «Os meus pedidos de apoio» ou aguarde que expire antes de criar outro.'
@@ -1708,7 +1950,8 @@ function VolunteerSupportRequestForm({ onCreated }) {
       <h3 id="volunteer-request-title" className="text-xl font-bold">Pedir apoio a voluntários</h3>
       <p className="mt-2 text-slate-800">
         Para quando a sua rede habitual não pode ajudar. O pedido fica aberto no distrito escolhido,
-        sem garantia de que haja um voluntário disponível.
+        sem garantia de que haja um voluntário disponível. Se alguém aceitar, verá o seu nome, telefone e
+        nota, e você verá o nome e o telefone dessa pessoa.
       </p>
       <p className="mt-3 rounded-xl border-2 border-red-800 bg-red-50 p-3 text-lg font-bold text-red-950">
         Em caso de emergência ligue 112
@@ -2738,7 +2981,7 @@ export default function App() {
     try {
       const updated = await cancelSupportRequest(request.id)
       setSupportRequests((current) => current.map((item) => item.id === updated.id ? updated : item))
-      setSupportRequestCancelMessage(request.audience === 'VOLUNTEERS'
+      setSupportRequestCancelMessage(request.audience === 'VOLUNTEERS' && request.status !== 'ACCEPTED'
         ? 'Pedido cancelado.'
         : 'Pedido cancelado. Quem foi contactado será notificado.')
     } catch (requestError) {
@@ -3876,6 +4119,7 @@ export default function App() {
                     <div className="mt-2 text-sm text-slate-700">
                       <p>Pedido a voluntários</p>
                       {request.note ? <p className="break-words">Nota: {request.note}</p> : null}
+                      {request.volunteer ? <SharedContact label="Voluntário" contact={request.volunteer} /> : null}
                     </div>
                   ) : (
                     <p className="mt-2 text-sm text-slate-700">
@@ -4255,7 +4499,7 @@ export default function App() {
             title="Perfil de voluntário"
             description="Defina o seu distrito, os tipos de apoio que pode prestar e se quer receber notificações."
           />
-          <VolunteerProfilePanel />
+          <VolunteerArea />
         </>
       ) : (
         <AccessPrompt name="network" title="Perfil de voluntário" />
