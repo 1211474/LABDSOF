@@ -783,6 +783,98 @@ describe('App', () => {
     expect(within(section).getByText('Notificação enviada')).toBeInTheDocument()
   })
 
+  it('lets the caregiver send a declined request to a different contact with the same details', async () => {
+    const profile = {
+      ...dashboardProfile,
+      emergencyContacts: [
+        dashboardProfile.emergencyContacts[0],
+        {
+          id: 'contact-2',
+          displayName: 'Marta',
+          phoneNumber: '+351910000003',
+          relationship: 'Amiga'
+        }
+      ]
+    }
+    const declined = {
+      id: 'declined-request',
+      recipientContactId: 'contact-1',
+      taskCategory: 'TRANSPORT',
+      coarseLocation: 'Boavista',
+      neededAt: '2027-01-03T10:00:00Z',
+      status: 'DECLINED',
+      notification: { status: 'SENT', attempts: 1 }
+    }
+    const created = {
+      ...declined,
+      id: 'new-request',
+      recipientContactId: 'contact-2',
+      status: 'CREATED',
+      notification: { status: 'PENDING', attempts: 0 }
+    }
+    let submitted
+    global.fetch = vi.fn((url, options = {}) => {
+      if (url === '/api/v1/auth/login') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ token: 'caregiver-token', role: 'CAREGIVER', permissions: [] })
+        })
+      }
+      if (url === '/api/v1/caregivers/me') {
+        return Promise.resolve({ ok: true, json: async () => profile })
+      }
+      if (url === '/api/v1/support-requests' && options.method === 'POST') {
+        submitted = JSON.parse(options.body)
+        return Promise.resolve({ ok: true, json: async () => created })
+      }
+      if (url === '/api/v1/support-requests') {
+        return Promise.resolve({ ok: true, json: async () => [declined] })
+      }
+      return Promise.resolve({ ok: true, json: async () => services })
+    })
+
+    await loginAsCaregiverToDashboard()
+    const section = screen.getByRole('region', { name: 'Os meus pedidos de apoio' })
+    await within(section).findByText('Recusado')
+    fireEvent.click(within(section).getByRole('button', { name: 'Pedir a outro contacto' }))
+
+    const form = within(section).getByRole('form', { name: 'Escolher outro contacto para Transporte' })
+    const contactSelect = within(form).getByRole('combobox', { name: 'Escolha outro contacto' })
+    expect(within(form).queryByRole('option', { name: /João/ })).not.toBeInTheDocument()
+    fireEvent.change(contactSelect, { target: { value: 'contact-2' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Enviar pedido' }))
+
+    expect(await within(section).findByRole('status')).toHaveTextContent(
+      'Novo pedido enviado ao contacto escolhido.'
+    )
+    expect(submitted).toEqual({
+      recipientContactId: 'contact-2',
+      taskCategory: 'TRANSPORT',
+      coarseLocation: 'Boavista',
+      neededAt: new Date('2027-01-03T10:00:00Z').toISOString()
+    })
+    expect(within(section).getByText('Recusado')).toBeInTheDocument()
+    expect(within(section).getByText('Pedido criado')).toBeInTheDocument()
+  })
+
+  it('explains when there is no other contact to choose after a decline', async () => {
+    await openDashboard({
+      profile: { ...dashboardProfile, emergencyContacts: [dashboardProfile.emergencyContacts[0]] },
+      supportRequestsResponse: { ok: true, json: async () => [{
+        id: 'declined-request',
+        recipientContactId: 'contact-1',
+        taskCategory: 'TRANSPORT',
+        coarseLocation: 'Boavista',
+        neededAt: '2027-01-03T10:00:00Z',
+        status: 'DECLINED'
+      }] }
+    })
+
+    const section = screen.getByRole('region', { name: 'Os meus pedidos de apoio' })
+    expect(await within(section).findByText(/não há outro contacto disponível/i)).toBeInTheDocument()
+    expect(within(section).queryByRole('button', { name: 'Pedir a outro contacto' })).not.toBeInTheDocument()
+  })
+
   it('refreshes support request statuses when the caregiver revisits the dashboard', async () => {
     let currentStatus = 'CREATED'
     await openDashboard({
