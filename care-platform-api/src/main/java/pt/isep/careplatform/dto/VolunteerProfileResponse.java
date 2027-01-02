@@ -19,7 +19,9 @@ public record VolunteerProfileResponse(
         boolean notificationsEnabled,
         VolunteerVettingStatus vettingStatus,
         boolean eligibleForRequests,
-        Instant updatedAt
+        Instant updatedAt,
+        String displayName,
+        String phoneNumber
 ) {
     public static VolunteerProfileResponse from(VolunteerProfile profile) {
         List<VolunteerSupportType> sortedSupportTypes = profile.getSupportTypes().stream()
@@ -34,7 +36,9 @@ public record VolunteerProfileResponse(
                 profile.isNotificationsEnabled(),
                 profile.getVettingStatus(),
                 profile.isEligibleForRequests(),
-                profile.getUpdatedAt()
+                profile.getUpdatedAt(),
+                profile.getDisplayName(),
+                profile.getPhoneNumber()
         );
     }
 }

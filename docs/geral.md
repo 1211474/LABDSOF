@@ -861,12 +861,13 @@ Stories are estimated with standard Fibonacci story points (1, 2, 3, 5, 8, 13) a
 
 ## Additional backlog items (post-snapshot additions)
 
-Stories added after the original ClickUp backlog snapshot. They are not included in the original Release 1/2 point totals above; US46 builds on US45; US48 builds on US46; US50 builds on US12–US14 and US21–US22 and targets the same release as those request-lifecycle stories.
+Stories added after the original ClickUp backlog snapshot. They are not included in the original Release 1/2 point totals above; US46 builds on US45; US48 builds on US46; US49 builds on US48; US50 builds on US12–US14 and US21–US22 and targets the same release as those request-lifecycle stories.
 
 | ID | Epic | Title | User Story Description | Priority (MoSCoW) | Estimate (Pts) |
 | ---| ---| ---| ---| ---| --- |
 | US46 | E9 | Request support from volunteers | As a caregiver, I want to ask volunteers in my district for support when my usual network fails. | Must | 5 |
 | US48 | E9 | Volunteer request inbox | As a volunteer, I want to see the support requests sent to me. | Should | 3 |
+| US49 | E9 | Accept a volunteer request | As a volunteer, I want to accept a support request so that the caregiver and I can arrange the help. | To confirm | To confirm |
 | US50 | E9 | Cancel and expire requests | As a caregiver, I want to cancel a request I no longer need, and old requests to expire on their own. | Should | 3 |
 | US43 | E7 | Forms and dashboard on mobile | As a caregiver, I want to fill in forms and use the dashboard on my phone. Extends US33. | Must | 3 |
 | US44 | E7 | Assistant and provider views on mobile | As a caregiver or provider, I want to use the assistant and the provider views on my phone. Extends US33. | Must | 2 |
@@ -883,7 +884,7 @@ Stories added after the original ClickUp backlog snapshot. They are not included
 | E6 Service information | US15, US16, US23, US24, US25, US32, US39, US40 |
 | E7 Inclusive, privacy-first design | US33, US34, US43, US44 |
 | E8 Quality and operations | US35, US36, US37, US38 |
-| E9 Volunteer network | US45, US46, US48, US50 |
+| E9 Volunteer network | US45, US46, US48, US49, US50 |
 
 # Acceptance Criteria
 Acceptance criteria (Given / When / Then) for the Release 1 stories. Stories without criteria still have to be defined before they meet the DoR.
@@ -1205,7 +1206,29 @@ Additional invariants enforced by the implementation:
 - `GET /api/v1/volunteers/me/inbox` is available only to authenticated `VOLUNTEER` users (`401` unauthenticated, `403` other roles). Per draft ADR-014 it lists requests only when the volunteer is eligible (`vettingStatus == APPROVED` and `notificationsEnabled == true`); a volunteer without a profile gets an empty inbox.
 - Only `OPEN` volunteer requests in the volunteer's district matching one of their support types with `neededAt` in the future are returned, ordered by soonest `neededAt`. Requests accepted, cancelled, expired or past due disappear immediately, even before the expiry job runs.
 - The response contains only `newRequests` and the list fields `id`, `supportType`, `district`, `districtLabel`, `neededAt` and `createdAt`; it never exposes the caregiver's name, email, contact, address or note.
-- On `#/voluntario` the volunteer sees the counter and the coarse list, which refreshes after saving profile preferences. Accepting a request is US49 and is not yet available.
+- On `#/voluntario` the volunteer sees the counter and the coarse list, which refreshes after saving profile preferences. Accepting a request is US49.
+
+### US49: Accept a volunteer request
+
+Criteria written during implementation; the team still has to confirm them against ClickUp.
+
+```gherkin
+Given an eligible volunteer who sees an available request,
+When they accept it,
+Then it becomes ACCEPTED, leaves every other volunteer's inbox, and the volunteer and the caregiver see each other's name and phone.
+
+Given two volunteers accept the same request,
+Then only the first gets it, and the other is told it is no longer available.
+
+Given the caregiver cancels an accepted request,
+Then the volunteer is told not to go and neither sees the other's contact.
+```
+
+Additional invariants enforced by the implementation:
+- Nobody's contact is returned before acceptance. The name and phone (Tier 2) go only to the other party, and never to the assistant.
+- The request row is locked while accepting, so simultaneous attempts have one winner.
+- A volunteer can accept only what the US48 inbox would show them, and needs a name and phone in their profile.
+- A cancellation notification to the volunteer is written to the outbox in the same transaction as the cancellation.
 
 ### US50: Cancel and expire requests
 

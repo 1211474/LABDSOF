@@ -2485,6 +2485,9 @@ describe('App', () => {
       if (url === '/api/v1/volunteers/me') {
         return Promise.resolve({ ok: false, status: 404, json: async () => ({}) })
       }
+      if (url === '/api/v1/volunteers/me/accepted-requests') {
+        return Promise.resolve({ ok: true, json: async () => [] })
+      }
       if (url === '/api/v1/volunteers/me/inbox') {
         return Promise.resolve({ ok: true, json: async () => ({ newRequests: 0, requests: [] }) })
       }
@@ -2780,6 +2783,9 @@ describe('App', () => {
       if (url === '/api/v1/volunteers/me') {
         return Promise.resolve({ ok: true, json: async () => volunteerProfile })
       }
+      if (url === '/api/v1/volunteers/me/accepted-requests') {
+        return Promise.resolve({ ok: true, json: async () => [] })
+      }
       if (url === '/api/v1/volunteers/me/inbox') {
         return Promise.resolve({ ok: true, json: async () => inboxPayload })
       }
@@ -2842,6 +2848,9 @@ describe('App', () => {
       if (url === '/api/v1/volunteers/me') {
         return Promise.resolve({ ok: true, json: async () => profileOff })
       }
+      if (url === '/api/v1/volunteers/me/accepted-requests') {
+        return Promise.resolve({ ok: true, json: async () => [] })
+      }
       if (url === '/api/v1/volunteers/me/inbox') {
         inboxCalls += 1
         return Promise.resolve({
@@ -2884,6 +2893,101 @@ describe('App', () => {
     })
     expect(await screen.findByText('Tipo de apoio: Compras')).toBeInTheDocument()
     expect(inboxCalls).toBe(2)
+  })
+
+  describe('accepting a volunteer request (US49)', () => {
+    const openRequest = {
+      id: 'request-1',
+      supportType: 'SHOPPING',
+      district: 'PORTO',
+      districtLabel: 'Porto',
+      neededAt: '2027-12-05T10:00:00Z'
+    }
+    const acceptedRequest = {
+      ...openRequest,
+      status: 'ACCEPTED',
+      note: 'Saco pesado',
+      caregiver: { displayName: 'Ana Silva', phoneNumber: '+351 910 000 001' }
+    }
+
+    async function openVolunteerArea({ acceptStatus = 200, accepted = [] } = {}) {
+      let available = [openRequest]
+      let mine = accepted
+      global.fetch = vi.fn((url, options = {}) => {
+        const reply = (body, status = 200) =>
+          Promise.resolve({ ok: status < 400, status, json: async () => body })
+        if (url === '/api/v1/auth/login') return reply({ token: 'vol-token', role: 'VOLUNTEER', permissions: [] })
+        if (url === '/api/v1/auth/me') {
+          return reply({ id: 'user-vol', email: 'ines@example.com', role: 'VOLUNTEER', permissions: [] })
+        }
+        if (url === '/api/v1/volunteers/me') {
+          return reply({ id: 'vol-1', district: 'PORTO', supportTypes: ['SHOPPING'], notificationsEnabled: true, vettingStatus: 'APPROVED' })
+        }
+        if (url === '/api/v1/volunteers/me/inbox') return reply({ newRequests: available.length, requests: available })
+        if (url === '/api/v1/volunteers/me/accepted-requests') return reply(mine)
+        if (url === '/api/v1/volunteers/me/inbox/request-1/accept' && options.method === 'PATCH') {
+          if (acceptStatus === 200) mine = [acceptedRequest]
+          if (acceptStatus === 200 || acceptStatus === 409) available = []
+          return reply(acceptStatus === 200 ? acceptedRequest : {}, acceptStatus)
+        }
+        return reply(services)
+      })
+      render(<App />)
+      await screen.findByText('Farmácia da Boavista')
+      await openLoginPage()
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ines@example.com' } })
+      fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+    }
+
+    const acceptCalls = () => global.fetch.mock.calls.filter(([url]) => url.endsWith('/accept'))
+
+    it('shows the caregiver contact only after accepting', async () => {
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+      await openVolunteerArea()
+      const button = await screen.findByRole('button', { name: 'Aceitar pedido' })
+      expect(screen.queryByText(/Ana Silva/)).not.toBeInTheDocument()
+
+      fireEvent.click(button)
+
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('nome e telefone serão mostrados'))
+      const section = await screen.findByRole('region', { name: 'Pedidos que aceitou' })
+      expect(section).toHaveTextContent('Ana Silva')
+      expect(section).toHaveTextContent('Nota: Saco pesado')
+      expect(within(section).getByRole('link', { name: 'Ligar a Ana Silva' })).toHaveAttribute('href', 'tel:+351910000001')
+      expect(screen.getByText(/Pedido aceite/)).toBeInTheDocument()
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Aceitar pedido' })).not.toBeInTheDocument())
+    })
+
+    it('sends nothing when the volunteer does not confirm', async () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(false)
+      await openVolunteerArea()
+      fireEvent.click(await screen.findByRole('button', { name: 'Aceitar pedido' }))
+      expect(acceptCalls()).toHaveLength(0)
+    })
+
+    it('refreshes the list when someone else was faster', async () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      await openVolunteerArea({ acceptStatus: 409 })
+      fireEvent.click(await screen.findByRole('button', { name: 'Aceitar pedido' }))
+      expect(await screen.findByText(/já não está disponível/)).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByTestId('volunteer-inbox-counter')).toHaveTextContent('0 pedidos novos'))
+    })
+
+    it('asks for a name and phone when the profile has none', async () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      await openVolunteerArea({ acceptStatus: 422 })
+      fireEvent.click(await screen.findByRole('button', { name: 'Aceitar pedido' }))
+      expect(await screen.findByText(/Indique o seu nome e telefone/)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Aceitar pedido' })).toBeEnabled()
+    })
+
+    it('tells the volunteer when the caregiver cancelled', async () => {
+      await openVolunteerArea({ accepted: [{ ...openRequest, id: 'request-2', status: 'CANCELLED' }] })
+      const section = await screen.findByRole('region', { name: 'Pedidos que aceitou' })
+      expect(section).toHaveTextContent('Não precisa de comparecer')
+      expect(within(section).queryByRole('link')).not.toBeInTheDocument()
+    })
   })
 
   describe('requesting support from volunteers', () => {

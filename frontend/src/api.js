@@ -202,6 +202,14 @@ export function fetchVolunteerProfile() {
   return profileRequest(apiUrl('/api/v1/volunteers/me'))
 }
 
+export function fetchAcceptedVolunteerRequests() {
+  return profileRequest(apiUrl('/api/v1/volunteers/me/accepted-requests'))
+}
+
+export function acceptVolunteerRequest(id) {
+  return profileRequest(apiUrl(`/api/v1/volunteers/me/inbox/${id}/accept`), { method: 'PATCH' })
+}
+
 export async function fetchVolunteerInbox() {
   const response = await fetch(apiUrl('/api/v1/volunteers/me/inbox'), {
     headers: authenticatedHeaders()

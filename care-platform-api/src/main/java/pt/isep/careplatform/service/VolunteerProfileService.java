@@ -41,14 +41,15 @@ public class VolunteerProfileService {
         }
         District district = VolunteerProfileFields.parseDistrict(request.district());
         Set<VolunteerSupportType> supportTypes = VolunteerProfileFields.parseSupportTypes(request.supportTypes());
-        VolunteerProfile profile = volunteerProfileRepository.save(new VolunteerProfile(
+        VolunteerProfile profile = new VolunteerProfile(
                 user,
                 district,
                 supportTypes,
                 request.notificationsEnabled(),
                 Instant.now()
-        ));
-        return VolunteerProfileResponse.from(profile);
+        );
+        profile.updateContactDetails(request.displayName(), request.phoneNumber());
+        return VolunteerProfileResponse.from(volunteerProfileRepository.save(profile));
     }
 
     @Transactional(readOnly = true)
@@ -70,6 +71,7 @@ public class VolunteerProfileService {
         District district = VolunteerProfileFields.parseDistrict(request.district());
         Set<VolunteerSupportType> supportTypes = VolunteerProfileFields.parseSupportTypes(request.supportTypes());
         profile.update(district, supportTypes, request.notificationsEnabled(), Instant.now());
+        profile.updateContactDetails(request.displayName(), request.phoneNumber());
         return VolunteerProfileResponse.from(profile);
     }
 

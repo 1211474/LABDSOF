@@ -20,6 +20,8 @@ import {
   revokeProfileAccess,
   unrelyOnService,
   fetchServiceAudit,
+  acceptVolunteerRequest,
+  fetchAcceptedVolunteerRequests,
   fetchVolunteerInbox,
   fetchVolunteerProfile,
   setOrganisationVerification,
@@ -558,6 +560,31 @@ describe('service closure notifications (US32)', () => {
       message: 'Não foi possível deixar de acompanhar este serviço.',
       status: 404
     })
+  })
+})
+
+describe('accepting volunteer requests', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    window.localStorage.clear()
+  })
+
+  it('accepts a request and lists the accepted ones with the token', async () => {
+    window.localStorage.setItem('carebnb.token', 'volunteer-token')
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => [] })
+    const headers = expect.objectContaining({ Authorization: 'Bearer volunteer-token' })
+
+    await acceptVolunteerRequest('request-1')
+    expect(global.fetch).toHaveBeenLastCalledWith(
+      '/api/v1/volunteers/me/inbox/request-1/accept', expect.objectContaining({ method: 'PATCH', headers }))
+    await fetchAcceptedVolunteerRequests()
+    expect(global.fetch).toHaveBeenLastCalledWith(
+      '/api/v1/volunteers/me/accepted-requests', expect.objectContaining({ headers }))
+  })
+
+  it('keeps the HTTP status when the request was already taken', async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 409, json: async () => ({}) })
+    await expect(acceptVolunteerRequest('request-1')).rejects.toMatchObject({ status: 409 })
   })
 })
 

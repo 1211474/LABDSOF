@@ -52,6 +52,15 @@ public interface SupportRequestRepository extends JpaRepository<SupportRequest, 
     long countByCaregiver_IdAndAudienceAndStatusAndNeededAtAfter(
             UUID caregiverId, SupportRequestAudience audience, SupportRequestStatus status, Instant now);
 
+    /** US49: the volunteer requests a volunteer accepted. */
+    @EntityGraph(attributePaths = "caregiver")
+    List<SupportRequest>
+            findByRespondedBy_EmailIgnoreCaseAndAudienceAndStatusInAndNeededAtAfterOrderByNeededAtAscIdAsc(
+                    String email,
+                    SupportRequestAudience audience,
+                    Collection<SupportRequestStatus> statuses,
+                    Instant neededAfter);
+
     /** US48: open volunteer requests matching a volunteer's district and support types. */
     @Query("""
             SELECT r FROM SupportRequest r

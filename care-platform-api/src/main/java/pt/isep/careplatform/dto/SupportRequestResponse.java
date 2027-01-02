@@ -24,11 +24,18 @@ public record SupportRequestResponse(
         // Present only on volunteer requests (US46); contact requests keep their original fields.
         @JsonInclude(JsonInclude.Include.NON_NULL) SupportRequestAudience audience,
         @JsonInclude(JsonInclude.Include.NON_NULL) District district,
-        @JsonInclude(JsonInclude.Include.NON_NULL) String note
+        @JsonInclude(JsonInclude.Include.NON_NULL) String note,
+        // The volunteer who accepted the request (US49); gone once it is cancelled.
+        @JsonInclude(JsonInclude.Include.NON_NULL) ContactDetailsResponse volunteer
 ) {
 
-    /** {@code outbox} is null for volunteer requests, which send no notification (US46). */
     public static SupportRequestResponse from(SupportRequest request, NotificationOutbox outbox) {
+        return from(request, outbox, null);
+    }
+
+    /** {@code outbox} is null for volunteer requests, which send no notification (US46). */
+    public static SupportRequestResponse from(
+            SupportRequest request, NotificationOutbox outbox, ContactDetailsResponse volunteer) {
         return new SupportRequestResponse(
                 request.getId(),
                 request.getRecipientContact() == null ? null : request.getRecipientContact().getId(),
@@ -46,7 +53,8 @@ public record SupportRequestResponse(
                 request.getRequestBatch() == null ? null : request.getRequestBatch().getId(),
                 request.getAudience() == SupportRequestAudience.VOLUNTEERS ? request.getAudience() : null,
                 request.getDistrict(),
-                request.getNote()
+                request.getNote(),
+                volunteer
         );
     }
 }
