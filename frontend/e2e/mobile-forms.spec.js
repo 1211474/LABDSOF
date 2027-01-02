@@ -28,7 +28,7 @@ const FORMS = [
   { name: 'care profile', hash: '#/rede', submit: 'Atualizar perfil', fields: 3 },
   { name: 'care recipient', hash: '#/rede', submit: 'Adicionar pessoa', fields: 1 },
   { name: 'emergency contact', hash: '#/rede', submit: 'Adicionar contacto', fields: 4 },
-  { name: 'support request', hash: '#/rede', submit: 'Enviar pedido de apoio', fields: 4 },
+  { name: 'support request', hash: '#/rede', submit: 'Enviar pedido de apoio', fields: 3 },
   { name: 'assisted setup', hash: '#/configuracao-acompanhada', submit: 'Guardar perfil e continuar', fields: 3 },
   { name: 'shared profile', hash: '#/rede', submit: 'Guardar perfil', fields: 3, shared: true },
   { name: 'shared profile contact', hash: '#/rede', submit: 'Guardar contacto', fields: 4, shared: true }

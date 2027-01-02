@@ -28,8 +28,9 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 390, height: 844 }
 
     const requestForm = page.getByRole('form', { name: 'Pedir apoio' })
     await requestForm.getByLabel('O que é necessário?').selectOption({ index: 1 })
-    const contact = requestForm.getByLabel('A quem pedir apoio?')
-    await contact.selectOption(await contact.locator('option', { hasText: contactName }).getAttribute('value'))
+    // The form preselects the first contact, which may be from an earlier run.
+    for (const checkbox of await requestForm.getByRole('checkbox').all()) await checkbox.uncheck()
+    await requestForm.getByRole('checkbox', { name: contactName }).check()
     await requestForm.getByLabel('Zona aproximada').fill(`Zona ${contactName}`)
     await requestForm.getByLabel('Quando é necessária a ajuda?').fill('2099-01-01T10:00')
     await requestForm.getByRole('button', { name: 'Enviar pedido de apoio' }).tap()
