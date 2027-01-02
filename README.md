@@ -609,12 +609,22 @@ When their usual network fails, a caregiver can ask the volunteers of a district
 - A caregiver can have at most 3 volunteer requests `OPEN` and not yet past due; a fourth gets `409`.
   Cancelled, expired and past-due requests, and requests to contacts, do not count. The caregiver row is
   locked while counting, so simultaneous requests cannot exceed the limit.
+- Each request creates a `VOLUNTEER_REQUEST` outbox row in the same transaction for every approved
+  volunteer with notifications enabled whose district and support type match. The notification is
+  addressed to the volunteer's registered email; its message contains only the support category, district
+  and requested time, never the caregiver's identity or the optional note. A stable key derived from the
+  request and volunteer makes redelivery idempotent, and retries use the existing bounded outbox policy.
+  The creation response includes `volunteerNotificationsQueued`; when it is `0`, the form offers the
+  standard service directory as an alternative. The current delivery gateway records notifications in its
+  internal idempotency ledger and does not yet send real email.
+- When the first eligible volunteer accepts the request (US49), any broadcast notifications still pending
+  are cancelled in the same transaction, so other volunteers are not alerted to a request that is no longer
+  available. Already delivered notifications cannot be recalled.
 - The request is listed, cancelled and expired like any other (US50). Responses for requests to contacts
   are unchanged; `audience`, `district` and `note` only appear on volunteer requests, whose
   `notification` is `null`.
 - Available requests appear in the volunteer inbox (US48, on `#/voluntario`).
 - Once a volunteer accepts (US49), the response also has `volunteer`, with their name and phone.
-- **Not yet:** volunteers are not notified of new requests (US47).
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/support-requests/volunteers \

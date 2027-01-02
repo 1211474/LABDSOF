@@ -3060,20 +3060,43 @@ describe('App', () => {
       expect(within(form).getByRole('button', { name: 'Criar pedido a voluntários' })).toBeEnabled()
     })
 
-    it('creates an open request and lists it on the dashboard without claiming anyone was notified', async () => {
-      const submitted = mockApi({ ok: true, status: 201, json: async () => volunteerRequest })
+    it('creates an open request and offers service search when no volunteer is eligible', async () => {
+      const submitted = mockApi({
+        ok: true,
+        status: 201,
+        json: async () => ({ ...volunteerRequest, volunteerNotificationsQueued: 0 })
+      })
       const form = await openVolunteerForm()
 
       fillAndSubmit(form, '  Saco pesado  ')
 
-      expect(await within(form).findByRole('status')).toHaveTextContent('Pedido registado e aberto.')
+      expect(await within(form).findByRole('status')).toHaveTextContent(
+        'Não há voluntários elegíveis para este pedido neste momento.'
+      )
+      expect(within(form).getByRole('link', { name: 'diretório de serviços' }))
+        .toHaveAttribute('href', '#/servicos')
       expect(submitted).toEqual([{
         district: 'PORTO',
         supportType: 'SHOPPING',
         neededAt: new Date(neededAt).toISOString(),
         note: 'Saco pesado'
       }])
-      expect(form).not.toHaveTextContent(/notificad/i)
+    })
+
+    it('confirms notifications are queued for matching volunteers', async () => {
+      mockApi({
+        ok: true,
+        status: 201,
+        json: async () => ({ ...volunteerRequest, volunteerNotificationsQueued: 2 })
+      })
+      const form = await openVolunteerForm()
+
+      fillAndSubmit(form)
+
+      expect(await within(form).findByRole('status')).toHaveTextContent(
+        'Foi criada uma notificação para cada um dos 2 voluntários elegíveis.'
+      )
+      expect(within(form).queryByRole('link', { name: 'diretório de serviços' })).not.toBeInTheDocument()
     })
 
     it('shows a volunteer request on the dashboard and cancels it without a notification message', async () => {

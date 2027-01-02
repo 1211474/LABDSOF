@@ -5,12 +5,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import pt.isep.careplatform.dto.AcceptedVolunteerRequestResponse;
+import pt.isep.careplatform.entity.NotificationKind;
+import pt.isep.careplatform.entity.NotificationOutbox;
+import pt.isep.careplatform.entity.OutboxStatus;
 import pt.isep.careplatform.entity.SupportRequest;
 import pt.isep.careplatform.entity.SupportRequestAudience;
 import pt.isep.careplatform.entity.SupportRequestStatus;
 import pt.isep.careplatform.entity.User;
 import pt.isep.careplatform.entity.VolunteerProfile;
 import pt.isep.careplatform.entity.VolunteerSupportType;
+import pt.isep.careplatform.repository.NotificationOutboxRepository;
 import pt.isep.careplatform.repository.SupportRequestRepository;
 import pt.isep.careplatform.repository.VolunteerProfileRepository;
 
@@ -32,15 +36,18 @@ public class VolunteerAcceptanceService {
 
     private final VolunteerProfileRepository volunteerProfileRepository;
     private final SupportRequestRepository supportRequestRepository;
+    private final NotificationOutboxRepository outboxRepository;
     private final Clock clock;
 
     public VolunteerAcceptanceService(
             VolunteerProfileRepository volunteerProfileRepository,
             SupportRequestRepository supportRequestRepository,
+            NotificationOutboxRepository outboxRepository,
             Clock clock
     ) {
         this.volunteerProfileRepository = volunteerProfileRepository;
         this.supportRequestRepository = supportRequestRepository;
+        this.outboxRepository = outboxRepository;
         this.clock = clock;
     }
 
@@ -75,6 +82,10 @@ public class VolunteerAcceptanceService {
         }
 
         request.answer(SupportRequestStatus.ACCEPTED, profile.getUser(), now);
+        List<NotificationOutbox> pendingBroadcasts =
+                outboxRepository.findWithLockBySupportRequest_IdAndKindAndStatus(
+                        requestId, NotificationKind.VOLUNTEER_REQUEST, OutboxStatus.PENDING);
+        pendingBroadcasts.forEach(NotificationOutbox::markCancelled);
         return AcceptedVolunteerRequestResponse.from(request);
     }
 

@@ -34,6 +34,10 @@ public interface NotificationOutboxRepository extends JpaRepository<Notification
     List<NotificationOutbox> findBySupportRequest_IdAndKindAndStatus(
             UUID supportRequestId, NotificationKind kind, OutboxStatus status);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    List<NotificationOutbox> findWithLockBySupportRequest_IdAndKindAndStatus(
+            UUID supportRequestId, NotificationKind kind, OutboxStatus status);
+
     boolean existsBySupportRequest_IdAndKind(UUID supportRequestId, NotificationKind kind);
 
     Optional<NotificationOutbox> findBySupportRequest_Id(UUID supportRequestId);

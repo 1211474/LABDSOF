@@ -66,9 +66,12 @@ public class SupportRequestExpiryService {
     }
 
     private void suppressPendingRequestNotifications(UUID requestId) {
-        for (NotificationOutbox outbox : outboxRepository.findBySupportRequest_IdAndKindAndStatus(
-                requestId, NotificationKind.REQUEST_CREATED, OutboxStatus.PENDING)) {
-            outbox.markCancelled();
+        for (NotificationKind kind : List.of(
+                NotificationKind.REQUEST_CREATED, NotificationKind.VOLUNTEER_REQUEST)) {
+            for (NotificationOutbox outbox : outboxRepository.findBySupportRequest_IdAndKindAndStatus(
+                    requestId, kind, OutboxStatus.PENDING)) {
+                outbox.markCancelled();
+            }
         }
     }
 }

@@ -26,16 +26,30 @@ public record SupportRequestResponse(
         @JsonInclude(JsonInclude.Include.NON_NULL) District district,
         @JsonInclude(JsonInclude.Include.NON_NULL) String note,
         // The volunteer who accepted the request (US49); gone once it is cancelled.
-        @JsonInclude(JsonInclude.Include.NON_NULL) ContactDetailsResponse volunteer
+        @JsonInclude(JsonInclude.Include.NON_NULL) ContactDetailsResponse volunteer,
+        // Included only when the caregiver creates a volunteer request (US47).
+        @JsonInclude(JsonInclude.Include.NON_NULL) Integer volunteerNotificationsQueued
 ) {
 
     public static SupportRequestResponse from(SupportRequest request, NotificationOutbox outbox) {
-        return from(request, outbox, null);
+        return from(request, outbox, null, null);
     }
 
-    /** {@code outbox} is null for volunteer requests, which send no notification (US46). */
+    /** {@code volunteerNotificationsQueued} is set only by the volunteer-request creation flow (US47). */
     public static SupportRequestResponse from(
-            SupportRequest request, NotificationOutbox outbox, ContactDetailsResponse volunteer) {
+            SupportRequest request,
+            NotificationOutbox outbox,
+            ContactDetailsResponse volunteer
+    ) {
+        return from(request, outbox, volunteer, null);
+    }
+
+    public static SupportRequestResponse from(
+            SupportRequest request,
+            NotificationOutbox outbox,
+            ContactDetailsResponse volunteer,
+            Integer volunteerNotificationsQueued
+    ) {
         return new SupportRequestResponse(
                 request.getId(),
                 request.getRecipientContact() == null ? null : request.getRecipientContact().getId(),
@@ -54,7 +68,8 @@ public record SupportRequestResponse(
                 request.getAudience() == SupportRequestAudience.VOLUNTEERS ? request.getAudience() : null,
                 request.getDistrict(),
                 request.getNote(),
-                volunteer
+                volunteer,
+                volunteerNotificationsQueued
         );
     }
 }

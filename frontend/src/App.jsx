@@ -1914,13 +1914,13 @@ function VolunteerSupportRequestForm({ onCreated }) {
   const [note, setNote] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
-  const [created, setCreated] = useState(false)
+  const [created, setCreated] = useState(null)
 
   async function handleSubmit(event) {
     event.preventDefault()
     setSending(true)
     setError('')
-    setCreated(false)
+    setCreated(null)
     try {
       const request = await createVolunteerSupportRequest({
         district,
@@ -1931,7 +1931,7 @@ function VolunteerSupportRequestForm({ onCreated }) {
       onCreated(request)
       setNeededAt('')
       setNote('')
-      setCreated(true)
+      setCreated(request.volunteerNotificationsQueued ?? 0)
     } catch (requestError) {
       setError(volunteerRequestErrorMessage(requestError.status))
     } finally {
@@ -2010,9 +2010,20 @@ function VolunteerSupportRequestForm({ onCreated }) {
         {sending ? 'A criar pedido...' : 'Criar pedido a voluntários'}
       </button>
       {error ? <p className="mt-3 font-semibold text-red-950" role="alert">{error}</p> : null}
-      {created ? (
+      {created !== null ? (
         <p className="mt-3 font-semibold text-emerald-950" role="status">
-          Pedido registado e aberto. Pode acompanhá-lo ou cancelá-lo em «Os meus pedidos de apoio», no Acesso rápido.
+          {created === 0 ? (
+            <>
+              Não há voluntários elegíveis para este pedido neste momento. Procure alternativas no{' '}
+              <a className="underline" href="#/servicos">diretório de serviços</a>.
+            </>
+          ) : (
+            <>
+              Pedido registado e aberto. Foi criada uma notificação para cada um dos {created}{' '}
+              {created === 1 ? 'voluntário elegível' : 'voluntários elegíveis'}. Pode acompanhá-lo ou cancelá-lo
+              em «Os meus pedidos de apoio», no Acesso rápido.
+            </>
+          )}
         </p>
       ) : null}
     </form>

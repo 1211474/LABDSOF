@@ -8,5 +8,6 @@ package pt.isep.careplatform.entity;
 public enum NotificationKind {
     REQUEST_CREATED,
     REQUEST_CANCELLED,
+    VOLUNTEER_REQUEST,
     SERVICE_CLOSURE
 }

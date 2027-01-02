@@ -15,6 +15,8 @@ import org.springframework.test.web.servlet.ResultActions;
 import pt.isep.careplatform.entity.Caregiver;
 import pt.isep.careplatform.entity.District;
 import pt.isep.careplatform.entity.NotificationKind;
+import pt.isep.careplatform.entity.NotificationOutbox;
+import pt.isep.careplatform.entity.OutboxStatus;
 import pt.isep.careplatform.entity.SupportRequest;
 import pt.isep.careplatform.entity.SupportRequestStatus;
 import pt.isep.careplatform.entity.SupportTaskCategory;
@@ -130,6 +132,25 @@ class VolunteerAcceptanceIntegrationTest {
         mockMvc.perform(get("/api/v1/volunteers/me/inbox").header("Authorization", bearer("tiago@example.com")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.newRequests").value(0));
+    }
+
+    @Test
+    void acceptingSuppressesPendingBroadcastNotificationsInTheSameTransaction() throws Exception {
+        UUID id = openRequest();
+        SupportRequest request = supportRequestRepository.findById(id).orElseThrow();
+        outboxRepository.saveAll(List.of(
+                new NotificationOutbox(request, UUID.randomUUID(), "ines@example.com", "Novo pedido.",
+                        BASE_TIME, NotificationKind.VOLUNTEER_REQUEST),
+                new NotificationOutbox(request, UUID.randomUUID(), "tiago@example.com", "Novo pedido.",
+                        BASE_TIME, NotificationKind.VOLUNTEER_REQUEST)
+        ));
+
+        accept("ines@example.com", id).andExpect(status().isOk());
+
+        assertThat(outboxRepository.findAll())
+                .hasSize(2)
+                .extracting(NotificationOutbox::getStatus)
+                .containsOnly(OutboxStatus.CANCELLED);
     }
 
     @Test

@@ -20,12 +20,17 @@ import pt.isep.careplatform.dto.VolunteerSupportRequestRequest;
 import pt.isep.careplatform.entity.Caregiver;
 import pt.isep.careplatform.entity.District;
 import pt.isep.careplatform.entity.EmergencyContact;
+import pt.isep.careplatform.entity.NotificationKind;
+import pt.isep.careplatform.entity.NotificationOutbox;
+import pt.isep.careplatform.entity.OutboxStatus;
 import pt.isep.careplatform.entity.SupportRequest;
 import pt.isep.careplatform.entity.SupportRequestAudience;
 import pt.isep.careplatform.entity.SupportRequestStatus;
 import pt.isep.careplatform.entity.User;
 import pt.isep.careplatform.entity.UserRole;
+import pt.isep.careplatform.entity.VolunteerProfile;
 import pt.isep.careplatform.entity.VolunteerSupportType;
+import pt.isep.careplatform.entity.VolunteerVettingStatus;
 import pt.isep.careplatform.integration.NotificationDeliveryGateway;
 import pt.isep.careplatform.repository.CaregiverRepository;
 import pt.isep.careplatform.repository.EmergencyContactRepository;
@@ -33,6 +38,7 @@ import pt.isep.careplatform.repository.NotificationDeliveryRepository;
 import pt.isep.careplatform.repository.NotificationOutboxRepository;
 import pt.isep.careplatform.repository.SupportRequestRepository;
 import pt.isep.careplatform.repository.UserRepository;
+import pt.isep.careplatform.repository.VolunteerProfileRepository;
 import pt.isep.careplatform.service.NotificationOutboxProcessor;
 import pt.isep.careplatform.service.SupportRequestExpiryService;
 import pt.isep.careplatform.service.SupportRequestService;
@@ -40,6 +46,7 @@ import pt.isep.careplatform.service.SupportRequestService;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -48,7 +55,10 @@ import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.http.MediaType.MULTIPART_FORM_DATA;
@@ -90,6 +100,9 @@ class VolunteerSupportRequestIntegrationTest {
 
     @Autowired
     private NotificationOutboxRepository outboxRepository;
+
+    @Autowired
+    private VolunteerProfileRepository volunteerProfileRepository;
 
     @Autowired
     private NotificationDeliveryRepository deliveryRepository;
@@ -139,6 +152,7 @@ class VolunteerSupportRequestIntegrationTest {
         deliveryRepository.deleteAll();
         emergencyContactRepository.deleteAll();
         caregiverRepository.deleteAll();
+        volunteerProfileRepository.deleteAll();
         userRepository.deleteAll();
     }
 
@@ -159,6 +173,7 @@ class VolunteerSupportRequestIntegrationTest {
                 .andExpect(jsonPath("$.note").value("Saco pesado"))
                 .andExpect(jsonPath("$.recipientContactId").value(nullValue()))
                 .andExpect(jsonPath("$.notification").value(nullValue()))
+                .andExpect(jsonPath("$.volunteerNotificationsQueued").value(0))
                 .andReturn().getResponse().getContentAsString();
         String id = objectMapper.readTree(body).get("id").asText();
 
@@ -176,6 +191,78 @@ class VolunteerSupportRequestIntegrationTest {
 
         processor.processDue();
         assertThat(outboxRepository.count()).isZero();
+        verifyNoInteractions(gateway);
+    }
+
+    @Test
+    void queuesOneIdempotentNotificationForEachEligibleVolunteerInTheSameDistrictAndSupportType()
+            throws Exception {
+        saveVolunteer("ines@example.com", District.EVORA, Set.of(VolunteerSupportType.SHOPPING),
+                true, VolunteerVettingStatus.APPROVED);
+        saveVolunteer("rita@example.com", District.EVORA, Set.of(VolunteerSupportType.SHOPPING),
+                true, VolunteerVettingStatus.APPROVED);
+        saveVolunteer("bruno-volunteer@example.com", District.PORTO, Set.of(VolunteerSupportType.SHOPPING),
+                true, VolunteerVettingStatus.APPROVED);
+        saveVolunteer("carlos@example.com", District.EVORA, Set.of(VolunteerSupportType.TRANSPORT),
+                true, VolunteerVettingStatus.APPROVED);
+        saveVolunteer("diana@example.com", District.EVORA, Set.of(VolunteerSupportType.SHOPPING),
+                false, VolunteerVettingStatus.APPROVED);
+        saveVolunteer("eduardo@example.com", District.EVORA, Set.of(VolunteerSupportType.SHOPPING),
+                true, VolunteerVettingStatus.PENDING);
+
+        String body = create(tokenFor("ana@example.com"), """
+                {"district":"EVORA","supportType":"SHOPPING","neededAt":"%s","note":"Nota privada"}
+                """.formatted(NEEDED_AT))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.volunteerNotificationsQueued").value(2))
+                .andReturn().getResponse().getContentAsString();
+        UUID requestId = UUID.fromString(objectMapper.readTree(body).get("id").asText());
+        List<NotificationOutbox> notifications = outboxRepository.findAll().stream()
+                .filter(item -> item.getSupportRequest().getId().equals(requestId))
+                .toList();
+
+        assertThat(notifications).hasSize(2)
+                .allSatisfy(notification -> {
+                    assertThat(notification.getKind()).isEqualTo(NotificationKind.VOLUNTEER_REQUEST);
+                    assertThat(notification.getStatus()).isEqualTo(OutboxStatus.PENDING);
+                    assertThat(notification.getMessage()).contains("SHOPPING", "Évora")
+                            .doesNotContain("Nota privada", "Ana Silva");
+                });
+        assertThat(notifications).extracting(NotificationOutbox::getDestination)
+                .containsExactlyInAnyOrder("ines@example.com", "rita@example.com");
+        assertThat(notifications).extracting(NotificationOutbox::getDeliveryKey)
+                .doesNotHaveDuplicates();
+
+        processor.processDue();
+        processor.processDue();
+
+        assertThat(statusOf(requestId.toString())).isEqualTo(SupportRequestStatus.OPEN);
+        verify(gateway, times(2)).deliver(any(), any(), any());
+        assertThat(outboxRepository.findAll()).allSatisfy(
+                notification -> assertThat(notification.getStatus()).isEqualTo(OutboxStatus.SENT));
+    }
+
+    @Test
+    void cancellationAndExpirySuppressPendingVolunteerNotifications() throws Exception {
+        saveVolunteer("ines@example.com", District.PORTO, Set.of(VolunteerSupportType.TRANSPORT),
+                true, VolunteerVettingStatus.APPROVED);
+        String token = tokenFor("ana@example.com");
+        String cancelledId = createId(token, NEEDED_AT);
+        String expiredId = createId(token, NEEDED_AT);
+
+        mockMvc.perform(patch("/api/v1/support-requests/" + cancelledId + "/cancel")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"));
+        clock.setInstant(NEEDED_AT);
+        assertThat(expiryService.expireDueRequests()).isEqualTo(1);
+
+        assertThat(outboxRepository.findAll())
+                .extracting(NotificationOutbox::getStatus)
+                .containsOnly(OutboxStatus.CANCELLED);
+        assertThat(statusOf(expiredId)).isEqualTo(SupportRequestStatus.EXPIRED);
+        processor.processDue();
+        assertThat(deliveryRepository.count()).isZero();
         verifyNoInteractions(gateway);
     }
 
@@ -402,6 +489,21 @@ class VolunteerSupportRequestIntegrationTest {
     private Caregiver caregiver(String email, String name) {
         return caregiverRepository.save(
                 new Caregiver(user(email, UserRole.CAREGIVER), name, "+351910000001", "Boavista"));
+    }
+
+    private VolunteerProfile saveVolunteer(
+            String email,
+            District district,
+            Set<VolunteerSupportType> supportTypes,
+            boolean notificationsEnabled,
+            VolunteerVettingStatus vettingStatus
+    ) {
+        User volunteerUser = userRepository.findByEmailIgnoreCase(email)
+                .orElseGet(() -> user(email, UserRole.VOLUNTEER));
+        VolunteerProfile profile = new VolunteerProfile(
+                volunteerUser, district, supportTypes, notificationsEnabled, BASE_TIME);
+        profile.setVettingStatus(vettingStatus, BASE_TIME);
+        return volunteerProfileRepository.save(profile);
     }
 
     private User user(String email, UserRole role) {

@@ -7,6 +7,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import pt.isep.careplatform.config.NotificationProperties;
 import pt.isep.careplatform.entity.Caregiver;
+import pt.isep.careplatform.entity.District;
 import pt.isep.careplatform.entity.EmergencyContact;
 import pt.isep.careplatform.entity.NotificationKind;
 import pt.isep.careplatform.entity.NotificationOutbox;
@@ -158,6 +159,41 @@ class NotificationOutboxProcessorTest {
         assertThat(request.getStatus()).isEqualTo(SupportRequestStatus.NOTIFICATION_FAILED);
 
         processor.processDue();
+        verify(gateway, times(3)).deliver(any(), any(), any());
+    }
+
+    @Test
+    void volunteerBroadcastUsesBoundedRetriesWithoutChangingRequestStatus() {
+        SupportRequest volunteerRequest = SupportRequest.forVolunteers(
+                caregiver,
+                SupportTaskCategory.SHOPPING,
+                District.PORTO,
+                Instant.parse("2026-12-01T10:00:00Z"),
+                null,
+                clock.instant()
+        );
+        NotificationOutbox volunteerNotification = new NotificationOutbox(
+                volunteerRequest,
+                UUID.fromString("66666666-6666-6666-6666-666666666666"),
+                "ines@example.com",
+                "Novo pedido de apoio a voluntários.",
+                clock.instant(),
+                NotificationKind.VOLUNTEER_REQUEST
+        );
+        doThrow(new NotificationDeliveryException("provider down"))
+                .when(gateway)
+                .deliver(any(), any(), any());
+        when(outboxRepository.findByStatusAndNextAttemptAtLessThanEqual(any(), any()))
+                .thenReturn(List.of(volunteerNotification));
+
+        for (int attempt = 0; attempt < 3; attempt++) {
+            processor.processDue();
+            clock.setInstant(volunteerNotification.getNextAttemptAt());
+        }
+
+        assertThat(volunteerNotification.getStatus()).isEqualTo(OutboxStatus.PERMANENTLY_FAILED);
+        assertThat(volunteerNotification.getAttempts()).isEqualTo(3);
+        assertThat(volunteerRequest.getStatus()).isEqualTo(SupportRequestStatus.OPEN);
         verify(gateway, times(3)).deliver(any(), any(), any());
     }
 

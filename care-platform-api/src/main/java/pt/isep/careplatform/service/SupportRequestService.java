@@ -140,10 +140,7 @@ public class SupportRequestService {
         return new SupportRequestBatchResponse(responses);
     }
 
-    /**
-     * Opens a request to the volunteers of a district (US46). It writes no outbox row: telling
-     * volunteers about it is a separate story (US47).
-     */
+    /** Opens a volunteer request and queues one notification per eligible volunteer (US47). */
     @Transactional
     public SupportRequestResponse createForVolunteers(String email, VolunteerSupportRequestRequest request) {
         UUID caregiverId = caregiverRepository.findByUser_EmailIgnoreCase(email)
@@ -173,7 +170,22 @@ public class SupportRequestService {
                 note,
                 now
         ));
-        return SupportRequestResponse.from(saved, null);
+        List<VolunteerProfile> eligibleVolunteers = volunteerProfileRepository.findEligibleForRequests(
+                request.district(), request.supportType());
+        for (VolunteerProfile volunteer : eligibleVolunteers) {
+            UUID deliveryKey = UUID.nameUUIDFromBytes(
+                    ("volunteer-request:" + saved.getId() + ":" + volunteer.getId())
+                            .getBytes(StandardCharsets.UTF_8));
+            outboxRepository.save(new NotificationOutbox(
+                    saved,
+                    deliveryKey,
+                    volunteer.getUser().getEmail(),
+                    buildVolunteerMessage(saved),
+                    now,
+                    NotificationKind.VOLUNTEER_REQUEST
+            ));
+        }
+        return SupportRequestResponse.from(saved, null, null, eligibleVolunteers.size());
     }
 
     private String normalizeNote(String note) {
@@ -236,9 +248,12 @@ public class SupportRequestService {
     }
 
     private void suppressPendingRequestNotifications(UUID requestId) {
-        for (NotificationOutbox outbox : outboxRepository.findBySupportRequest_IdAndKindAndStatus(
-                requestId, NotificationKind.REQUEST_CREATED, OutboxStatus.PENDING)) {
-            outbox.markCancelled();
+        for (NotificationKind kind : List.of(
+                NotificationKind.REQUEST_CREATED, NotificationKind.VOLUNTEER_REQUEST)) {
+            for (NotificationOutbox outbox : outboxRepository.findBySupportRequest_IdAndKindAndStatus(
+                    requestId, kind, OutboxStatus.PENDING)) {
+                outbox.markCancelled();
+            }
         }
     }
 
@@ -309,5 +324,10 @@ public class SupportRequestService {
                         coarseLocation.trim(),
                         neededAt
                 );
+    }
+
+    private String buildVolunteerMessage(SupportRequest request) {
+        return "Novo pedido de apoio a voluntários: %s em %s, para %s. Consulte a plataforma."
+                .formatted(request.getTaskCategory(), request.getCoarseLocation(), request.getNeededAt());
     }
 }
