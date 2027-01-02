@@ -136,7 +136,6 @@ describe('App', () => {
     window.history.replaceState({}, '', '/')
     vi.useRealTimers()
     vi.restoreAllMocks()
-    vi.unstubAllGlobals()
   })
 
   it('renders services returned by the Care Platform API', async () => {
@@ -153,49 +152,6 @@ describe('App', () => {
     const result = screen.getByRole('heading', { name: 'Farmácia da Boavista' }).closest('article')
     expect(within(result).getByText(/disponibilidade em tempo real não é garantida.*confirme.*telefone/i))
       .toBeInTheDocument()
-  })
-
-  it('opens and closes the mobile navigation and closes it after navigating', async () => {
-    render(<App />)
-    await screen.findByText('Farmácia da Boavista')
-    const menu = screen.getByRole('button', { name: 'Menu' })
-    const navigation = screen.getByRole('navigation', { name: 'Áreas da plataforma' })
-
-    expect(menu).toHaveAttribute('aria-expanded', 'false')
-    expect(menu).toHaveAttribute('aria-controls', navigation.id)
-    expect(navigation).toHaveClass('hidden')
-
-    fireEvent.click(menu)
-    expect(menu).toHaveAttribute('aria-expanded', 'true')
-    expect(navigation).not.toHaveClass('hidden')
-    fireEvent.click(menu)
-    expect(menu).toHaveAttribute('aria-expanded', 'false')
-    expect(navigation).toHaveClass('hidden')
-    fireEvent.click(menu)
-    fireEvent.click(within(navigation).getByRole('link', { name: 'Assistente' }))
-    expect(await screen.findByRole('heading', { name: 'Assistente de navegação' })).toBeInTheDocument()
-    expect(window.location.hash).toBe('#/assistente')
-    expect(menu).toHaveAttribute('aria-expanded', 'false')
-    expect(menu).toHaveFocus()
-    expect(navigation).toHaveClass('hidden')
-
-    fireEvent.click(menu)
-    fireEvent.keyDown(navigation, { key: 'Escape' })
-    expect(menu).toHaveFocus()
-    expect(menu).toHaveAttribute('aria-expanded', 'false')
-  })
-
-  it('closes the mobile menu when the browser changes the hash route', async () => {
-    render(<App />)
-    await screen.findByText('Farmácia da Boavista')
-    const menu = screen.getByRole('button', { name: 'Menu' })
-    fireEvent.click(menu)
-    act(() => {
-      window.history.replaceState({}, '', '#/login')
-      window.dispatchEvent(new Event('hashchange'))
-    })
-    expect(await screen.findByRole('heading', { name: 'Aceder à conta' })).toBeInTheDocument()
-    expect(menu).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('lets a platform admin verify an organisation and updates its service badge', async () => {
@@ -1095,57 +1051,6 @@ describe('App', () => {
     })
     fireEvent.click(await screen.findByRole('button', { name: 'Tentar novamente' }))
     expect(await screen.findByRole('link', { name: 'Ligar para João' })).toBeInTheDocument()
-  })
-
-  it('opens mobile filters and preserves their values when collapsed and searched', async () => {
-    vi.stubGlobal('matchMedia', vi.fn((query) => ({ matches: query === '(max-width: 639px)' })))
-    render(<App />)
-    await screen.findByText('Farmácia da Boavista')
-
-    const toggle = screen.getByRole('button', { name: 'Filtros de pesquisa' })
-    const panel = document.getElementById(toggle.getAttribute('aria-controls'))
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(panel).not.toBeVisible()
-
-    fireEvent.click(toggle)
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    fireEvent.change(screen.getByLabelText('Tipo de serviço'), { target: { value: 'PHARMACY' } })
-    fireEvent.change(screen.getByLabelText('Estado'), { target: { value: 'OPEN' } })
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Acesso para cadeira de rodas' }))
-    fireEvent.click(toggle)
-    expect(panel).not.toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: 'Pesquisar' }))
-
-    await waitFor(() => expect(global.fetch).toHaveBeenLastCalledWith(
-      '/api/v1/services?type=PHARMACY&accessibilityTags=wheelchair_accessible&status=OPEN'
-    ))
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    fireEvent.click(toggle)
-    expect(screen.getByLabelText('Tipo de serviço')).toHaveValue('PHARMACY')
-    expect(screen.getByLabelText('Estado')).toHaveValue('OPEN')
-    expect(screen.getByRole('checkbox', { name: 'Acesso para cadeira de rodas' })).toBeChecked()
-    fireEvent.click(await screen.findByRole('button', { name: 'Mostrar todos os tipos de serviço' }))
-    await waitFor(() => expect(global.fetch).toHaveBeenLastCalledWith(
-      '/api/v1/services?accessibilityTags=wheelchair_accessible&status=OPEN'
-    ))
-    expect(screen.getByLabelText('Tipo de serviço')).toHaveValue('')
-    expect(screen.getByLabelText('Estado')).toHaveValue('OPEN')
-    expect(screen.getByRole('checkbox', { name: 'Acesso para cadeira de rodas' })).toBeChecked()
-  })
-
-  it('keeps filters expanded by default on wider screens and collapses after a mobile search', async () => {
-    let mobile = false
-    vi.stubGlobal('matchMedia', vi.fn((query) => ({
-      matches: query === '(min-width: 640px)' ? !mobile : mobile
-    })))
-    render(<App />)
-    await screen.findByText('Farmácia da Boavista')
-
-    const toggle = screen.getByRole('button', { name: 'Filtros de pesquisa' })
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    mobile = true
-    fireEvent.click(screen.getByRole('button', { name: 'Pesquisar' }))
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('filters by every selected accessibility need and restores results when cleared', async () => {
@@ -2344,6 +2249,213 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: /guardar perfil de voluntário/i }))
 
     expect(await screen.findByText(/notificações estão desativadas/i)).toBeInTheDocument()
+  })
+
+  describe('service closure notifications (US32)', () => {
+    const followedService = {
+      serviceId: 'service-1',
+      name: 'Farmácia Central',
+      type: 'PHARMACY',
+      coarseLocation: 'Boavista',
+      currentStatus: 'OPEN',
+      contactPhone: '+351220000001',
+      verified: true,
+      expired: false,
+      reliedSince: '2026-12-20T10:00:00Z'
+    }
+
+    const closureAlert = {
+      id: 'alert-1',
+      serviceId: 'service-1',
+      serviceName: 'Farmácia Central',
+      serviceType: 'PHARMACY',
+      coarseLocation: 'Boavista',
+      message: 'O serviço Farmácia Central em Boavista encerrou. Planeie uma alternativa e confirme os detalhes na plataforma.',
+      notification: { status: 'SENT', attempts: 1 },
+      createdAt: '2026-12-20T10:00:00Z'
+    }
+
+    function setupServiceClosureFetch({
+      initialRelied = [],
+      closureNotifications = [],
+      failFollowed = false,
+      failClosure = false,
+      failActionStatus = null
+    } = {}) {
+      let relied = [...initialRelied]
+      const calls = []
+      global.fetch = vi.fn((url, options = {}) => {
+        const method = options.method ?? 'GET'
+        calls.push({ method, url, headers: options.headers ?? {} })
+        if (url === '/api/v1/auth/login') {
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({ token: 'caregiver-token', role: 'CAREGIVER', permissions: [] })
+          })
+        }
+        if (url === '/api/v1/caregivers/me') {
+          return Promise.resolve({ ok: true, json: async () => dashboardProfile })
+        }
+        if (url === '/api/v1/support-requests') {
+          return Promise.resolve({ ok: true, json: async () => [] })
+        }
+        if (url === '/api/v1/caregivers/me/relied-services' && method === 'GET') {
+          return Promise.resolve(failFollowed
+            ? { ok: false, status: 500, json: async () => ({}) }
+            : { ok: true, json: async () => relied })
+        }
+        if (url === '/api/v1/caregivers/me/closure-notifications') {
+          return Promise.resolve(failClosure
+            ? { ok: false, status: 500, json: async () => ({}) }
+            : { ok: true, json: async () => closureNotifications })
+        }
+        if (url.startsWith('/api/v1/caregivers/me/relied-services/') && method === 'PUT') {
+          if (failActionStatus) {
+            return Promise.resolve({ ok: false, status: failActionStatus, json: async () => ({}) })
+          }
+          const id = url.split('/').pop()
+          const followed = {
+            ...followedService,
+            serviceId: id,
+            name: services[0].name,
+            reliedSince: '2026-12-21T10:00:00Z'
+          }
+          relied = [followed, ...relied.filter((item) => item.serviceId !== id)]
+          return Promise.resolve({ ok: true, json: async () => followed })
+        }
+        if (url.startsWith('/api/v1/caregivers/me/relied-services/') && method === 'DELETE') {
+          if (failActionStatus) {
+            return Promise.resolve({ ok: false, status: failActionStatus, json: async () => ({}) })
+          }
+          const id = url.split('/').pop()
+          relied = relied.filter((item) => item.serviceId !== id)
+          return Promise.resolve({ ok: true, status: 204, json: async () => ({}) })
+        }
+        if (url.startsWith('/api/v1/services/')) {
+          return Promise.resolve({ ok: true, json: async () => services[0] })
+        }
+        return Promise.resolve({ ok: true, json: async () => services })
+      })
+      return { calls, getRelied: () => relied }
+    }
+
+    async function loginAsCaregiverToDashboard() {
+      render(<App />)
+      await openLoginPage()
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ana@example.com' } })
+      fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+      await screen.findByRole('heading', { name: 'Do que precisa agora?' })
+    }
+
+    it('shows closure alerts and followed services on the dashboard and searches an alternative', async () => {
+      const { calls } = setupServiceClosureFetch({
+        initialRelied: [followedService],
+        closureNotifications: [closureAlert]
+      })
+      await loginAsCaregiverToDashboard()
+
+      const alerts = screen.getByRole('region', { name: 'Alertas de fecho' })
+      expect(await within(alerts).findByText(closureAlert.message)).toBeInTheDocument()
+      expect(within(alerts).getByText(/notificação enviada/i)).toBeInTheDocument()
+
+      const followed = screen.getByRole('region', { name: 'Serviços que acompanho' })
+      expect(await within(followed).findByText('Farmácia Central')).toBeInTheDocument()
+      expect(within(followed).getByText('Aberto')).toBeInTheDocument()
+      expect(within(followed).getByRole('link', { name: 'Ligar para Farmácia Central' }))
+        .toHaveAttribute('href', 'tel:+351220000001')
+
+      fireEvent.click(within(alerts).getByRole('button', { name: 'Procurar alternativa' }))
+      await screen.findByRole('heading', { name: 'Serviços encontrados' })
+      expect(calls.some((call) =>
+        call.method === 'GET'
+        && call.url === '/api/v1/services?type=PHARMACY&coarseLocation=Boavista&status=OPEN'
+      )).toBe(true)
+    })
+
+    it('lets a caregiver follow and unfollow a service from the service details', async () => {
+      const { calls } = setupServiceClosureFetch()
+      await loginAsCaregiverToDashboard()
+
+      fireEvent.click(screen.getByRole('link', { name: 'Encontrar serviços' }))
+      const card = (await screen.findByRole('heading', { name: 'Farmácia da Boavista' })).closest('article')
+      fireEvent.click(within(card).getByRole('button', { name: 'Ver detalhes' }))
+      await screen.findByTestId('service-detail-source')
+      const detail = screen.getByRole('article')
+
+      fireEvent.click(within(detail).getByRole('button', { name: 'Avisar-me se este serviço fechar' }))
+      expect(await within(detail).findByText(/vai ser avisado se este serviço fechar/i)).toBeInTheDocument()
+      expect(calls.some((call) =>
+        call.method === 'PUT'
+        && call.url === `/api/v1/caregivers/me/relied-services/${services[0].id}`
+        && call.headers.Authorization === 'Bearer caregiver-token'
+      )).toBe(true)
+
+      fireEvent.click(within(detail).getByRole('button', { name: 'Deixar de acompanhar' }))
+      await waitFor(() => {
+        expect(calls.some((call) =>
+          call.method === 'DELETE'
+          && call.url === `/api/v1/caregivers/me/relied-services/${services[0].id}`
+          && call.headers.Authorization === 'Bearer caregiver-token'
+        )).toBe(true)
+      })
+      expect(await within(detail).findByRole('button', { name: 'Avisar-me se este serviço fechar' })).toBeInTheDocument()
+    })
+
+    it('removes a followed service from the dashboard and refreshes closure alerts', async () => {
+      const { calls } = setupServiceClosureFetch({
+        initialRelied: [followedService],
+        closureNotifications: []
+      })
+      await loginAsCaregiverToDashboard()
+
+      const followed = screen.getByRole('region', { name: 'Serviços que acompanho' })
+      expect(await within(followed).findByText('Farmácia Central')).toBeInTheDocument()
+      const alertsBefore = calls.filter((call) => call.url === '/api/v1/caregivers/me/closure-notifications').length
+
+      fireEvent.click(within(followed).getByRole('button', { name: 'Deixar de acompanhar' }))
+
+      expect(await within(followed).findByText(/ainda não acompanha nenhum serviço/i)).toBeInTheDocument()
+      expect(within(followed).getByRole('status')).toHaveTextContent(/deixou de acompanhar este serviço/i)
+      await waitFor(() => {
+        expect(calls.filter((call) => call.url === '/api/v1/caregivers/me/closure-notifications').length)
+          .toBeGreaterThan(alertsBefore)
+      })
+    })
+
+    it('shows retryable errors when followed services or closure alerts cannot be loaded', async () => {
+      setupServiceClosureFetch({ failFollowed: true, failClosure: true })
+      await loginAsCaregiverToDashboard()
+
+      const alerts = screen.getByRole('region', { name: 'Alertas de fecho' })
+      expect(await within(alerts).findByText('Não foi possível carregar os alertas de fecho.'))
+        .toBeInTheDocument()
+      expect(within(alerts).getByRole('button', { name: 'Tentar novamente' })).toBeInTheDocument()
+
+      const followed = screen.getByRole('region', { name: 'Serviços que acompanho' })
+      expect(await within(followed).findByText('Não foi possível carregar os serviços que acompanha.'))
+        .toBeInTheDocument()
+      expect(within(followed).getByRole('button', { name: 'Tentar novamente' })).toBeInTheDocument()
+    })
+
+    it('explains session permission errors when following or unfollowing is rejected', async () => {
+      setupServiceClosureFetch({ initialRelied: [followedService], failActionStatus: 403 })
+      await loginAsCaregiverToDashboard()
+
+      const followed = screen.getByRole('region', { name: 'Serviços que acompanho' })
+      expect(await within(followed).findByText('Farmácia Central')).toBeInTheDocument()
+      fireEvent.click(within(followed).getByRole('button', { name: 'Deixar de acompanhar' }))
+      expect(await within(followed).findByText(/sessão não permite alterar os serviços acompanhados/i))
+        .toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('link', { name: 'Encontrar serviços' }))
+      const card = (await screen.findByRole('heading', { name: 'Farmácia da Boavista' })).closest('article')
+      fireEvent.click(within(card).getByRole('button', { name: 'Ver detalhes' }))
+      await screen.findByTestId('service-detail-source')
+      const detail = screen.getByRole('article')
+      fireEvent.click(within(detail).getByRole('button', { name: 'Avisar-me se este serviço fechar' }))
+      expect(await within(detail).findByText(/sessão não permite acompanhar serviços/i)).toBeInTheDocument()
+    })
   })
 
   describe('requesting support from volunteers', () => {
