@@ -2,17 +2,23 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   assignProviderOrganisation,
   askNavigator,
+  cancelSupportRequest,
   createSupportRequest,
   createVolunteerProfile,
+  createVolunteerSupportRequest,
   fetchAdminOrganisations,
+  fetchClosureNotifications,
+  fetchReliedServices,
   fetchSupportRequests,
   fetchAccessGrants,
   fetchAdminProviders,
   fetchSharedProfile,
   fetchSharedProfiles,
   grantProfileAccess,
+  relyOnService,
   removeCareRecipient,
   revokeProfileAccess,
+  unrelyOnService,
   fetchServiceAudit,
   fetchVolunteerProfile,
   setOrganisationVerification,
@@ -109,6 +115,39 @@ describe('authenticated API requests', () => {
     })
   })
 
+  describe('createVolunteerSupportRequest', () => {
+    afterEach(() => {
+      vi.restoreAllMocks()
+      window.localStorage.clear()
+    })
+
+    const request = {
+      district: 'PORTO',
+      supportType: 'SHOPPING',
+      neededAt: '2026-12-05T10:00:00.000Z',
+      note: null
+    }
+
+    it('submits the volunteer request with the caregiver token', async () => {
+      window.localStorage.setItem('carebnb.token', 'caregiver-token')
+      const responseBody = { id: 'request-1', status: 'OPEN', audience: 'VOLUNTEERS' }
+      global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => responseBody })
+
+      await expect(createVolunteerSupportRequest(request)).resolves.toEqual(responseBody)
+      expect(global.fetch).toHaveBeenCalledWith('/api/v1/support-requests/volunteers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer caregiver-token' },
+        body: JSON.stringify(request)
+      })
+    })
+
+    it('keeps the HTTP status of a rejected request', async () => {
+      global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 409, json: async () => ({}) })
+
+      await expect(createVolunteerSupportRequest(request)).rejects.toMatchObject({ status: 409 })
+    })
+  })
+
   describe('fetchSupportRequests', () => {
     afterEach(() => {
       vi.restoreAllMocks()
@@ -140,6 +179,39 @@ describe('authenticated API requests', () => {
       await expect(fetchSupportRequests()).rejects.toMatchObject({
         message: 'Pedido de apoio não encontrado',
         status: 404
+      })
+    })
+  })
+
+  describe('cancelSupportRequest', () => {
+    afterEach(() => {
+      vi.restoreAllMocks()
+      window.localStorage.clear()
+    })
+
+    it('sends an authenticated PATCH to the cancel endpoint and returns the updated request', async () => {
+      window.localStorage.setItem('carebnb.token', 'caregiver-token')
+      const cancelled = { id: 'request-9', status: 'CANCELLED' }
+      global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => cancelled })
+
+      await expect(cancelSupportRequest('request-9')).resolves.toEqual(cancelled)
+      expect(global.fetch).toHaveBeenCalledWith('/api/v1/support-requests/request-9/cancel', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer caregiver-token' }
+      })
+    })
+
+    it('exposes the HTTP status and fallback message on conflict', async () => {
+      window.localStorage.setItem('carebnb.token', 'caregiver-token')
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 409,
+        json: async () => ({})
+      })
+
+      await expect(cancelSupportRequest('request-9')).rejects.toMatchObject({
+        message: 'Não foi possível cancelar o pedido de apoio.',
+        status: 409
       })
     })
   })
@@ -412,27 +484,79 @@ describe('updateOrganisationDetails', () => {
   })
 })
 
-describe('fetchServiceAudit', () => {
+describe('service closure notifications (US32)', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     window.localStorage.clear()
   })
 
-  it('requests the history of a service with the admin token', async () => {
-    window.localStorage.setItem('carebnb.token', 'admin-token')
-    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => [{ id: 'entry-1' }] })
+  it('loads followed services and closure alerts with the caregiver token', async () => {
+    window.localStorage.setItem('carebnb.token', 'caregiver-token')
+    const followed = [{ serviceId: 'service-1', name: 'Farmácia Central', reliedSince: '2026-12-20T10:00:00Z' }]
+    const alerts = [{ id: 'alert-1', serviceId: 'service-1', message: 'O serviço encerrou.' }]
+    global.fetch = vi.fn((url) => Promise.resolve({
+      ok: true,
+      json: async () => (url.endsWith('/closure-notifications') ? alerts : followed)
+    }))
 
-    await expect(fetchServiceAudit('service-1')).resolves.toEqual([{ id: 'entry-1' }])
-    expect(global.fetch).toHaveBeenCalledWith('/api/v1/admin/services/service-1/audit', {
-      headers: { Authorization: 'Bearer admin-token' }
+    await expect(fetchReliedServices()).resolves.toEqual(followed)
+    expect(global.fetch).toHaveBeenCalledWith('/api/v1/caregivers/me/relied-services', {
+      headers: { Authorization: 'Bearer caregiver-token' }
+    })
+    await expect(fetchClosureNotifications()).resolves.toEqual(alerts)
+    expect(global.fetch).toHaveBeenCalledWith('/api/v1/caregivers/me/closure-notifications', {
+      headers: { Authorization: 'Bearer caregiver-token' }
     })
   })
 
-  it('reports a rejected request', async () => {
+  it('reports fallback messages and statuses when loading fails', async () => {
     global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 403, json: async () => ({}) })
 
-    await expect(fetchServiceAudit('service-1'))
-      .rejects.toThrow('Não foi possível carregar o histórico de alterações.')
+    await expect(fetchReliedServices()).rejects.toMatchObject({
+      message: 'Não foi possível carregar os serviços que acompanha.',
+      status: 403
+    })
+    await expect(fetchClosureNotifications()).rejects.toMatchObject({
+      message: 'Não foi possível carregar os alertas de fecho.',
+      status: 403
+    })
+  })
+
+  it('follows a service with an authenticated PUT and returns the followed service', async () => {
+    window.localStorage.setItem('carebnb.token', 'caregiver-token')
+    const followed = { serviceId: 'service-1', name: 'Farmácia Central', reliedSince: '2026-12-20T10:00:00Z' }
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => followed })
+
+    await expect(relyOnService('service-1')).resolves.toEqual(followed)
+    expect(global.fetch).toHaveBeenCalledWith('/api/v1/caregivers/me/relied-services/service-1', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer caregiver-token' }
+    })
+  })
+
+  it('unfollows a service with an authenticated DELETE that has no response body', async () => {
+    window.localStorage.setItem('carebnb.token', 'caregiver-token')
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 204, json: async () => { throw new Error('no body') } })
+
+    await expect(unrelyOnService('service-1')).resolves.toBeUndefined()
+    expect(global.fetch).toHaveBeenCalledWith('/api/v1/caregivers/me/relied-services/service-1', {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer caregiver-token' }
+    })
+  })
+
+  it('surfaces follow and unfollow errors with their HTTP status', async () => {
+    window.localStorage.setItem('carebnb.token', 'caregiver-token')
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 404, json: async () => ({}) })
+
+    await expect(relyOnService('missing')).rejects.toMatchObject({
+      message: 'Não foi possível acompanhar este serviço.',
+      status: 404
+    })
+    await expect(unrelyOnService('missing')).rejects.toMatchObject({
+      message: 'Não foi possível deixar de acompanhar este serviço.',
+      status: 404
+    })
   })
 })
 

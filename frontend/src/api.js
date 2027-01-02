@@ -326,6 +326,30 @@ export async function createSupportRequest(request) {
   return body
 }
 
+export async function createSupportRequestBatch(request) {
+  const response = await fetch(apiUrl('/api/v1/support-requests/batch'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authenticatedHeaders()
+    },
+    body: JSON.stringify(request)
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(body.detail || 'Não foi possível enviar os pedidos de apoio.')
+  }
+  return body.requests
+}
+
+// Callers explain errors by their status (409: limit of open volunteer requests).
+export function createVolunteerSupportRequest(request) {
+  return supportRequestCall('volunteers', 'Não foi possível criar o pedido a voluntários.', {
+    method: 'POST',
+    body: JSON.stringify(request)
+  })
+}
+
 async function supportRequestCall(path, fallbackMessage, options = {}) {
   const response = await fetch(apiUrl(`/api/v1/support-requests/${path}`), {
     ...options,
@@ -366,6 +390,73 @@ export function answerSupportRequest(id, status) {
     method: 'PATCH',
     body: JSON.stringify({ status })
   })
+}
+
+export function cancelSupportRequest(id) {
+  return supportRequestCall(`${id}/cancel`, 'Não foi possível cancelar o pedido de apoio.', {
+    method: 'PATCH'
+  })
+}
+
+async function followedServicesCall(path, fallbackMessage, options = {}) {
+  const response = await fetch(apiUrl(`/api/v1/caregivers/me/${path}`), {
+    ...options,
+    headers: { 'Content-Type': 'application/json', ...authenticatedHeaders() }
+  })
+  const body = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    const error = new Error(body.detail || fallbackMessage)
+    error.status = response.status
+    throw error
+  }
+  return body
+}
+
+export async function fetchReliedServices() {
+  const response = await fetch(apiUrl('/api/v1/caregivers/me/relied-services'), {
+    headers: authenticatedHeaders()
+  })
+  const body = await response.json().catch(() => ([]))
+  if (!response.ok) {
+    const error = new Error(body.detail || 'Não foi possível carregar os serviços que acompanha.')
+    error.status = response.status
+    throw error
+  }
+  return body
+}
+
+export function relyOnService(serviceId) {
+  return followedServicesCall(
+    `relied-services/${serviceId}`,
+    'Não foi possível acompanhar este serviço.',
+    { method: 'PUT' }
+  )
+}
+
+export async function unrelyOnService(serviceId) {
+  const response = await fetch(apiUrl(`/api/v1/caregivers/me/relied-services/${serviceId}`), {
+    method: 'DELETE',
+    headers: authenticatedHeaders()
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}))
+    const error = new Error(body.detail || 'Não foi possível deixar de acompanhar este serviço.')
+    error.status = response.status
+    throw error
+  }
+}
+
+export async function fetchClosureNotifications() {
+  const response = await fetch(apiUrl('/api/v1/caregivers/me/closure-notifications'), {
+    headers: authenticatedHeaders()
+  })
+  const body = await response.json().catch(() => ([]))
+  if (!response.ok) {
+    const error = new Error(body.detail || 'Não foi possível carregar os alertas de fecho.')
+    error.status = response.status
+    throw error
+  }
+  return body
 }
 export async function askNavigator(query) {
   const controller = new AbortController()

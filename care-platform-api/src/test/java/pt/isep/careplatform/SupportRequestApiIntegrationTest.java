@@ -17,6 +17,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import pt.isep.careplatform.entity.Caregiver;
 import pt.isep.careplatform.entity.EmergencyContact;
+import pt.isep.careplatform.entity.NotificationKind;
 import pt.isep.careplatform.entity.NotificationOutbox;
 import pt.isep.careplatform.entity.OutboxStatus;
 import pt.isep.careplatform.entity.SupportRequest;
@@ -30,6 +31,7 @@ import pt.isep.careplatform.repository.EmergencyContactRepository;
 import pt.isep.careplatform.repository.NotificationDeliveryRepository;
 import pt.isep.careplatform.repository.NotificationOutboxRepository;
 import pt.isep.careplatform.repository.SupportRequestRepository;
+import pt.isep.careplatform.repository.SupportRequestBatchRepository;
 import pt.isep.careplatform.repository.UserRepository;
 import pt.isep.careplatform.service.NotificationOutboxProcessor;
 
@@ -79,6 +81,9 @@ class SupportRequestApiIntegrationTest {
     private SupportRequestRepository supportRequestRepository;
 
     @Autowired
+    private SupportRequestBatchRepository supportRequestBatchRepository;
+
+    @Autowired
     private NotificationOutboxRepository outboxRepository;
 
     @Autowired
@@ -97,12 +102,14 @@ class SupportRequestApiIntegrationTest {
     private NotificationDeliveryGateway gateway;
 
     private UUID anaContactId;
+    private UUID anaSecondContactId;
     private UUID brunoContactId;
 
     @BeforeEach
     void setUp() {
         outboxRepository.deleteAll();
         supportRequestRepository.deleteAll();
+        supportRequestBatchRepository.deleteAll();
         deliveryRepository.deleteAll();
         emergencyContactRepository.deleteAll();
         caregiverRepository.deleteAll();
@@ -118,6 +125,8 @@ class SupportRequestApiIntegrationTest {
 
         userRepository.save(new User("rui@example.com", passwordEncoder.encode("password"), UserRole.SUPPORT_MEMBER));
         userRepository.save(new User("marta@example.com", passwordEncoder.encode("password"), UserRole.SUPPORT_MEMBER));
+        anaSecondContactId = emergencyContactRepository.save(
+                new EmergencyContact(anaCaregiver, "Marta", "+351910000005", "Amiga", "marta@example.com")).getId();
 
         User bruno = userRepository.save(new User("bruno@example.com", passwordEncoder.encode("password"), UserRole.CAREGIVER));
         Caregiver brunoCaregiver = caregiverRepository.save(
@@ -144,7 +153,7 @@ class SupportRequestApiIntegrationTest {
                 .andExpect(jsonPath("$.notification.status").value("PENDING"))
                 .andExpect(jsonPath("$.notification.attempts").value(0));
 
-        NotificationOutbox outbox = outboxRepository.findBySupportRequest_Id(UUID.fromString(id)).orElseThrow();
+        NotificationOutbox outbox = outboxRepository.findBySupportRequest_IdAndKind(UUID.fromString(id), NotificationKind.REQUEST_CREATED).orElseThrow();
         processor.processDue();
 
         mockMvc.perform(get("/api/v1/support-requests/" + id)
@@ -168,11 +177,11 @@ class SupportRequestApiIntegrationTest {
         String token = tokenFor("ana@example.com");
         String id = createSupportRequest(token, anaContactId);
 
-        NotificationOutbox outbox = outboxRepository.findBySupportRequest_Id(UUID.fromString(id)).orElseThrow();
+        NotificationOutbox outbox = outboxRepository.findBySupportRequest_IdAndKind(UUID.fromString(id), NotificationKind.REQUEST_CREATED).orElseThrow();
         for (int attempt = 0; attempt < 3; attempt++) {
             clock.setInstant(outbox.getNextAttemptAt());
             processor.processDue();
-            outbox = outboxRepository.findBySupportRequest_Id(UUID.fromString(id)).orElseThrow();
+            outbox = outboxRepository.findBySupportRequest_IdAndKind(UUID.fromString(id), NotificationKind.REQUEST_CREATED).orElseThrow();
         }
 
         mockMvc.perform(get("/api/v1/support-requests/" + id)
@@ -197,7 +206,7 @@ class SupportRequestApiIntegrationTest {
         String anaRequestId = createSupportRequest(anaToken, anaContactId);
         String brunoRequestId = createSupportRequest(brunoToken, brunoContactId);
 
-        NotificationOutbox anaOutbox = outboxRepository.findBySupportRequest_Id(UUID.fromString(anaRequestId)).orElseThrow();
+        NotificationOutbox anaOutbox = outboxRepository.findBySupportRequest_IdAndKind(UUID.fromString(anaRequestId), NotificationKind.REQUEST_CREATED).orElseThrow();
         processor.processDue();
 
         String body = mockMvc.perform(get("/api/v1/support-requests")
@@ -349,7 +358,7 @@ class SupportRequestApiIntegrationTest {
         assertThat(notificationFields).containsExactlyInAnyOrder(
                 "status", "attempts", "lastError", "deliveredAt");
 
-        NotificationOutbox outbox = outboxRepository.findBySupportRequest_Id(UUID.fromString(id)).orElseThrow();
+        NotificationOutbox outbox = outboxRepository.findBySupportRequest_IdAndKind(UUID.fromString(id), NotificationKind.REQUEST_CREATED).orElseThrow();
         assertThat(outbox.getMessage()).doesNotContain("Ana Silva", "+351910000001");
     }
 
@@ -402,6 +411,110 @@ class SupportRequestApiIntegrationTest {
         assertThat(saved.getRespondedBy().getId())
                 .isEqualTo(userRepository.findByEmailIgnoreCase("rui@example.com").orElseThrow().getId());
         assertThat(saved.getRespondedAt()).isEqualTo(clock.instant());
+    }
+
+    @Test
+    void createsRequestsAndOutboxRowsForSeveralContactsInOneBatch() throws Exception {
+        String caregiverToken = tokenFor("ana@example.com");
+        String response = mockMvc.perform(post("/api/v1/support-requests/batch")
+                        .header("Authorization", "Bearer " + caregiverToken)
+                        .contentType(APPLICATION_JSON)
+                        .content(batchRequestJson(anaContactId, anaSecondContactId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.requests.length()").value(2))
+                .andExpect(jsonPath("$.requests[0].notification.status").value("PENDING"))
+                .andExpect(jsonPath("$.requests[1].notification.status").value("PENDING"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        com.fasterxml.jackson.databind.JsonNode requests = objectMapper.readTree(response).get("requests");
+        assertThat(requests.get(0).get("batchId").asText())
+                .isEqualTo(requests.get(1).get("batchId").asText());
+        assertThat(supportRequestRepository.count()).isEqualTo(2);
+        assertThat(outboxRepository.count()).isEqualTo(2);
+        assertThat(outboxRepository.findBySupportRequest_Id(UUID.fromString(requests.get(0).get("id").asText()))
+                .orElseThrow().getDestination()).isEqualTo("+351910000002");
+        assertThat(outboxRepository.findBySupportRequest_Id(UUID.fromString(requests.get(1).get("id").asText()))
+                .orElseThrow().getDestination()).isEqualTo("+351910000005");
+    }
+
+    @Test
+    void rejectsDuplicateOrForeignContactsWithoutCreatingPartialRequests() throws Exception {
+        String caregiverToken = tokenFor("ana@example.com");
+        mockMvc.perform(post("/api/v1/support-requests/batch")
+                        .header("Authorization", "Bearer " + caregiverToken)
+                        .contentType(APPLICATION_JSON)
+                        .content(batchRequestJson(anaContactId, anaContactId)))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/v1/support-requests/batch")
+                        .header("Authorization", "Bearer " + caregiverToken)
+                        .contentType(APPLICATION_JSON)
+                        .content(batchRequestJson(anaContactId, brunoContactId)))
+                .andExpect(status().isNotFound());
+
+        assertThat(supportRequestRepository.count()).isZero();
+        assertThat(supportRequestBatchRepository.count()).isZero();
+        assertThat(outboxRepository.count()).isZero();
+    }
+
+    @Test
+    void firstAcceptanceCancelsOpenSiblingAndNotifiesItsContact() throws Exception {
+        String caregiverToken = tokenFor("ana@example.com");
+        String batchBody = mockMvc.perform(post("/api/v1/support-requests/batch")
+                        .header("Authorization", "Bearer " + caregiverToken)
+                        .contentType(APPLICATION_JSON)
+                        .content(batchRequestJson(anaContactId, anaSecondContactId)))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        com.fasterxml.jackson.databind.JsonNode requests = objectMapper.readTree(batchBody).get("requests");
+        String acceptedId = requests.get(0).get("id").asText();
+        String cancelledId = requests.get(1).get("id").asText();
+        processor.processDue();
+
+        answer(tokenFor("rui@example.com"), acceptedId, "ACCEPTED")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACCEPTED"));
+
+        assertThat(supportRequestRepository.findById(UUID.fromString(cancelledId)).orElseThrow().getStatus())
+                .isEqualTo(SupportRequestStatus.CANCELLED);
+        NotificationOutbox cancellation = outboxRepository.findBySupportRequest_IdAndKind(
+                UUID.fromString(cancelledId), NotificationKind.REQUEST_CANCELLED).orElseThrow();
+        assertThat(cancellation.getDestination()).isEqualTo("+351910000005");
+        assertThat(cancellation.getStatus()).isEqualTo(OutboxStatus.PENDING);
+
+        answer(tokenFor("marta@example.com"), cancelledId, "ACCEPTED").andExpect(status().isConflict());
+        processor.processDue();
+        assertThat(outboxRepository.findBySupportRequest_IdAndKind(
+                UUID.fromString(cancelledId), NotificationKind.REQUEST_CANCELLED).orElseThrow().getStatus())
+                .isEqualTo(OutboxStatus.SENT);
+        verify(gateway).deliver(cancellation.getDeliveryKey(), cancellation.getDestination(), cancellation.getMessage());
+    }
+
+    @Test
+    void acceptanceCancelsUndeliveredSiblingNotificationWithoutSendingASeparateCancellation() throws Exception {
+        String caregiverToken = tokenFor("ana@example.com");
+        String batchBody = mockMvc.perform(post("/api/v1/support-requests/batch")
+                        .header("Authorization", "Bearer " + caregiverToken)
+                        .contentType(APPLICATION_JSON)
+                        .content(batchRequestJson(anaContactId, anaSecondContactId)))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        com.fasterxml.jackson.databind.JsonNode requests = objectMapper.readTree(batchBody).get("requests");
+        String acceptedId = requests.get(0).get("id").asText();
+        String cancelledId = requests.get(1).get("id").asText();
+
+        answer(tokenFor("rui@example.com"), acceptedId, "ACCEPTED").andExpect(status().isOk());
+
+        assertThat(outboxRepository.findBySupportRequest_IdAndKind(
+                UUID.fromString(cancelledId), NotificationKind.REQUEST_CREATED).orElseThrow().getStatus())
+                .isEqualTo(OutboxStatus.CANCELLED);
+        assertThat(outboxRepository.existsBySupportRequest_IdAndKind(
+                UUID.fromString(cancelledId), NotificationKind.REQUEST_CANCELLED)).isFalse();
     }
 
     @Test
@@ -508,6 +621,17 @@ class SupportRequestApiIntegrationTest {
                   "neededAt": "2026-12-01T10:00:00Z"
                 }
                 """.formatted(contactId);
+    }
+
+    private String batchRequestJson(UUID firstContactId, UUID secondContactId) {
+        return """
+                {
+                  "recipientContactIds": ["%s", "%s"],
+                  "taskCategory": "PHARMACY_PICKUP",
+                  "coarseLocation": "Boavista",
+                  "neededAt": "2026-12-01T10:00:00Z"
+                }
+                """.formatted(firstContactId, secondContactId);
     }
 
     private String tokenFor(String email) throws Exception {

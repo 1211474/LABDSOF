@@ -18,30 +18,36 @@ Help informal caregivers quickly find a reliable local service alternative and c
 
 ## Asynchronous Notifications (no message broker)
 
-Notifications to a caregiver's backup contact after a support request is created use a **transactional outbox** pattern instead of a message broker:
-- An outbox row is written in the Care Platform API's database in the *same transaction* as the support request itself.
+Notifications to a caregiver's backup contact when a support request is created or cancelled, and closure alerts to caregivers who follow a service (US32), use a **transactional outbox** pattern instead of a message broker:
+- An outbox row is written in the Care Platform API's database in the *same transaction* as the support request, status update or cancellation it belongs to.
 - A background process polls/consumes pending outbox rows and performs the actual delivery.
 - Retries are bounded (not indefinite) on delivery failure.
 - Delivery is idempotent — retries or redeliveries must never produce duplicate notifications.
+- Closure alerts (`kind = SERVICE_CLOSURE`) have no `support_request_id`; they reference a service and caregiver and never change any support request state.
 
 See `.claude/rules/outbox-notifications.md` for implementation rules. The current `NotificationDeliveryGateway` implementation only writes to an internal idempotency ledger; no real SMS/email/push is sent yet.
 
 ## How the Code Fits Together
 
 - **Request routing:** the frontend uses a single API origin. `/api/v1/ai/*` goes to the Support Assistant Service and every other `/api/*` path to the Care Platform API. This split is defined twice, in `frontend/vite.config.js` (dev) and `frontend/nginx.conf` (Docker); change both together.
-- **Authorization (Care Platform API):** stateless JWT. `SecurityConfig` makes only login and `GET /api/v1/services/**` public (plus health/metrics). Roles (`CAREGIVER`, `PROVIDER`, `SUPPORT_MEMBER`, `PLATFORM_ADMIN`) are checked with `@PreAuthorize` on controllers, and ownership in services through queries scoped to the authenticated email (e.g. `findByIdAndCaregiver_User_EmailIgnoreCase`). Care profiles are the exception: `CareProfileAccessService` also admits family members with an access grant, checked on every request; support requests stay owner-only. Because of the public `GET` wildcard, any non-public `GET` under `/api/v1/services/` needs its own `@PreAuthorize`, as `/provider/me` has.
+- **Authorization (Care Platform API):** stateless JWT. `SecurityConfig` makes only login and `GET /api/v1/services/**` public (plus health/metrics). Roles (`CAREGIVER`, `PROVIDER`, `SUPPORT_MEMBER`, `VOLUNTEER`, `PLATFORM_ADMIN`) are checked with `@PreAuthorize` on controllers, and ownership in services through queries scoped to the authenticated email (e.g. `findByIdAndCaregiver_User_EmailIgnoreCase`). Care profiles are the exception: `CareProfileAccessService` also admits family members with an access grant, checked on every request. Those grants do not cover support requests, which only the owner and, for contact requests, the support member they were sent to can see. Because of the public `GET` wildcard, any non-public `GET` under `/api/v1/services/` needs its own `@PreAuthorize`, as `/provider/me` has.
+- **Support request lifecycle (Care Platform API):** a request goes either to an emergency contact or to the volunteers of a district (`audience`). It is open while `CREATED`, `OPEN` (volunteer requests), `NOTIFIED` or `NOTIFICATION_FAILED`, and then becomes `ACCEPTED`, `DECLINED`, `CANCELLED` or `EXPIRED`. Only `ACCEPTED` can still change (to `CANCELLED`). A contact request is assigned to the `SUPPORT_MEMBER` account whose email matches the chosen emergency contact's; there is no foreign key between them. `SupportRequestExpiryScheduler` expires open requests past `neededAt`, and `SupportRequestAnswerService` also checks the time itself because that job runs late. `recipientContact` is null for volunteer requests and for deleted contacts, so check `audience` to tell them apart.
+- **Service information (Care Platform API):** every service response is built by `ServiceResponseMapper`, which computes expiry (provider-set `validUntil`, or a default period after the last update) and attaches recent community reports. Reports never change the official status or `lastUpdated`, and the assistant does not receive them (`CareServiceDto` has no such field). Provider changes to a service must be recorded through `ServiceAuditRecorder` in the same transaction; it fails if none is active.
 - **Assistant pipeline (`AiNavigatorService.navigate`):** safety classifier (refuses before any lookup or LLM call) → keyword query parser → `VerifiedServiceGrounding` (verified organisations only, projected to the `GroundedService` allowlist) → deterministic answer → optional Gemini rewording → `GroundedAnswerValidator`. If Gemini is disabled, fails, or fails validation, the deterministic answer is returned with `isFallback: true`. `GroundedAnswerGenerator` applies a stricter allowlist to what the LLM sees (no IDs or phone numbers).
 - **Assistant auth today:** the Support Assistant Service has no Spring Security and calls only the public service search, anonymously. No user token is forwarded.
 - **External data sync:** `ExternalServiceSyncService` upserts dados.gov.pt (CKAN) records under one dedicated, unverified organisation, never a real provider's. It does nothing until `EXTERNAL_DATA_RESOURCE_ID` is set.
 - **Frontend:** nearly all UI and state is in `frontend/src/App.jsx`, with hash-based views (`TOOL_ROUTES`) and no router library; HTTP calls are in `frontend/src/api.js`.
-- User-facing text, including backend error messages and assistant answers, is in Portuguese (pt-PT). The frontend reads a `detail` field from error bodies, but the Care Platform API's default error JSON has none, so users see the generic fallback text; branch on the HTTP status, not the message.
+- User-facing text, including backend error messages and assistant answers, is in Portuguese (pt-PT). The frontend reads a `detail` field from error bodies, but the Care Platform API's default error JSON has none (only rejected validity periods do, through `ValidityPeriodExceptionHandler`), so users see the generic fallback text; branch on the HTTP status, not the message.
 
 ## Gotchas
 
 - **`mvn verify` does not test migrations.** Integration tests use the `test` profile: H2 with a Hibernate-generated schema and Flyway disabled. At runtime it is PostgreSQL with Flyway and `ddl-auto: validate`, so an entity change also needs a new `V<n>__*.sql` migration, which only starting against PostgreSQL (e.g. the Compose smoke test) checks.
+- **Integration tests share one in-memory H2 database** (`careplatform`) across Spring contexts, so data left by one class can break another. Give a new `@SpringBootTest` class its own `spring.datasource.url`, as `ServiceAuditApiIntegrationTest` does. The scheduled workers are off in the `test` profile; call their services directly.
+- **Migration numbers collide between branches.** Two branches can add the same `V<n>` without a Git conflict, and Flyway then refuses to start. Before adding or merging one, check the numbers on `origin/main` and in open PRs. Renumbering a migration that a local database has already applied means resetting that database (`docker compose down -v` deletes its data).
+- **The Care Platform API rejects unknown JSON fields** with `400` (`fail-on-unknown-properties`), so add a request field to the DTO before the frontend sends it.
 - **Actuator is on separate ports:** 9090 (Care Platform API) and 9091 (Support Assistant Service), not 8080/8081. CI fails if metrics are reachable on the public ports. Compose also runs Prometheus on 9092.
 - **Logs must stay JSON** (`logback-spring.xml`); CI parses every backend log line.
-- **Compose passes only the variables listed in `docker-compose.yml`.** `JWT_SECRET` and `EXTERNAL_DATA_*` are not listed, so setting them in `.env` has no effect on the containers.
+- **Compose passes only the variables listed in `docker-compose.yml`.** `JWT_SECRET`, `EXTERNAL_DATA_*` and `SUPPORT_REQUEST_EXPIRY_*` are not listed, so setting them in `.env` has no effect on the containers.
 - **Assistant timeouts:** the browser and nginx give up after 8 s, but `LLM_TIMEOUT_MS` defaults to 20000, so a slow Gemini call shows an error instead of the deterministic fallback.
 
 ## Inviolable Rules
@@ -70,6 +76,7 @@ See `.claude/rules/outbox-notifications.md` for implementation rules. The curren
 - Frontend: `cd frontend && npm ci && npm test && npm run build`
 - Single backend test: `mvn -f care-platform-api/pom.xml test -Dtest=NotificationOutboxProcessorTest` (or `-Dtest='Class#method'`; same for the other module). Use `test`, not `verify`, or the coverage gate fails.
 - Single frontend test: `cd frontend && npx vitest run src/api.test.js` (add `-t "<name>"` for one case; `npm run test:watch` to watch).
+- Browser tests: `cd frontend && npm run test:e2e` (Playwright, `frontend/e2e/`). CI does not run them.
 - Toolchain: JDK 21, Maven 3.9+, Node 20 (CI version). No linter is configured.
 - Full stack locally: `docker compose up --build` (see `README.md` for ports and local-dev instructions without Docker).
 - Coverage reports: `care-platform-api/target/site/jacoco/index.html`, `support-assistant-service/target/site/jacoco/index.html`.

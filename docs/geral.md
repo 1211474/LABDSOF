@@ -789,7 +789,7 @@ We built a story map to create a clear, prioritised product backlog. It shows ho
 | E6 | Service information | Provider verification and updates, information validity, external data source |
 | E7 | Inclusive, privacy-first design | Accessible mobile-first UI, data minimisation |
 | E8 | Quality and operations | Automated tests, CI/CD, logging, health checks, metrics, failure handling |
-| E9 | Volunteer network | Volunteer registration, district/support-type preferences, notification opt-in and vetting lifecycle |
+| E9 | Volunteer network | Volunteer registration, support preferences and vetting; requesting support from volunteers; cancelling and automatically expiring support requests |
 
 # Product Backlog
 Stories are estimated with standard Fibonacci story points (1, 2, 3, 5, 8, 13) and must meet the project's Definition of Ready (DoR). Estimates are the first team proposal and should be confirmed in planning.
@@ -841,7 +841,7 @@ Stories are estimated with standard Fibonacci story points (1, 2, 3, 5, 8, 13) a
 | US29 | E4 | Show community reports separate from Official | As a caregiver, I want community reports clearly separated from official provider information, so that I can use both without confusing them. | Won't (this time) | 3 |
 | US30 | E5 | Send to several people | As a caregiver, I want to send a support request to several people, so that I have a better chance of getting help. | Won't (this time) | 5 |
 | US31 | E5 | Choose next contact after a decline | As a caregiver, I want to choose the next contact when a request is declined, so that I can keep looking for help. | Won't (this time) | 3 |
-| US32 | E6 | Notify families of a closure | As a caregiver, I want to be notified when a service I rely on closes, so that I can plan an alternative. | Won't (this time) | 5 |
+| US32 | E6 | Notify families of a closure | As a caregiver, I want to be notified when a service I rely on closes, so that I can plan an alternative. | Should | 5 |
 
 ## Cross-cutting (every release)
 
@@ -859,6 +859,17 @@ Stories are estimated with standard Fibonacci story points (1, 2, 3, 5, 8, 13) a
 
 > US39 is a short decision task (spike); the external data source has not been decided yet.
 
+## Additional backlog items (post-snapshot additions)
+
+Stories added after the original ClickUp backlog snapshot. They are not included in the original Release 1/2 point totals above; US46 builds on US45; US50 builds on US12–US14 and US21–US22 and targets the same release as those request-lifecycle stories.
+
+| ID | Epic | Title | User Story Description | Priority (MoSCoW) | Estimate (Pts) |
+| ---| ---| ---| ---| ---| --- |
+| US46 | E9 | Request support from volunteers | As a caregiver, I want to ask volunteers in my district for support when my usual network fails. | Must | 5 |
+| US50 | E9 | Cancel and expire requests | As a caregiver, I want to cancel a request I no longer need, and old requests to expire on their own. | Should | 3 |
+| US43 | E7 | Forms and dashboard on mobile | As a caregiver, I want to fill in forms and use the dashboard on my phone. Extends US33. | Must | 3 |
+| US44 | E7 | Assistant and provider views on mobile | As a caregiver or provider, I want to use the assistant and the provider views on my phone. Extends US33. | Must | 2 |
+
 ## Summary by epic
 
 | Epic | Stories |
@@ -869,9 +880,9 @@ Stories are estimated with standard Fibonacci story points (1, 2, 3, 5, 8, 13) a
 | E4 Check and confirm | US10, US11, US20, US28, US29 |
 | E5 Support network | US12, US13, US14, US21, US22, US30, US31 |
 | E6 Service information | US15, US16, US23, US24, US25, US32, US39, US40 |
-| E7 Inclusive, privacy-first design | US33, US34 |
+| E7 Inclusive, privacy-first design | US33, US34, US43, US44 |
 | E8 Quality and operations | US35, US36, US37, US38 |
-| E9 Volunteer network | US45 |
+| E9 Volunteer network | US45, US46, US50 |
 
 # Acceptance Criteria
 Acceptance criteria (Given / When / Then) for the Release 1 stories. Stories without criteria still have to be defined before they meet the DoR.
@@ -1157,6 +1168,92 @@ When it is displayed,
 Then it must not expose secrets or unnecessary sensitive user information.
 ```
 
+### US46: Request support from volunteers
+
+```gherkin
+Given an authenticated caregiver,
+When they create a volunteer request with district, support type, date and time and an optional short note,
+Then the request is in the OPEN state.
+
+Given the volunteer request form,
+Then it only accepts coarse need tags (no clinical fields, no document upload) and shows the visible notice "Em caso de emergência ligue 112".
+
+Given a caregiver already has 3 OPEN requests,
+When they try to create another,
+Then the API responds 409 and the UI explains the limit.
+```
+
+Additional invariants enforced by the implementation:
+- Only an authenticated caregiver can create one (`401` unauthenticated, `403` other roles). Missing or unknown values, a date and time that is not in the future, a note over 200 characters or any extra field give `400`.
+- The limit counts only the caregiver's own volunteer requests that are `OPEN` and not past due. Requests to contacts do not count. Concurrent creations are serialised by locking the caregiver row.
+- Volunteer requests have no recipient contact and write no notification outbox row; telling volunteers about them (US47), the volunteer inbox (US48) and accepting (US49) are separate stories. They never appear in, and cannot be answered through, the support member inbox.
+- Cancellation and expiry follow US50, without a cancellation notification.
+
+### US50: Cancel and expire requests
+
+Acceptance criteria agreed for US50 (in the original story wording, "OPEN" denotes a request that nobody has accepted yet — `CREATED`, `NOTIFIED`, `NOTIFICATION_FAILED` or, for volunteer requests (US46), `OPEN` in the domain enum):
+
+```gherkin
+Given an OPEN or ACCEPTED request,
+When the caregiver cancels it,
+Then its state becomes CANCELLED and the assigned volunteer (if any) is notified.
+
+Given the requested date and time has passed with no one accepting,
+Then a scheduled job sets the request to EXPIRED and removes it from inboxes.
+```
+
+Additional invariants enforced by the implementation:
+- Only the owning caregiver can cancel (`401` unauthenticated, `403` non-caregiver role, `404` for another caregiver's request or an unknown id).
+- Cancelling an already `CANCELLED` request is idempotent and never enqueues a second cancellation notification; `DECLINED` or `EXPIRED` requests cannot be cancelled (`409`).
+- The cancellation notification outbox row is written in the same transaction as the `CANCELLED` status change and delivered by the bounded-retry, idempotent outbox processor. Any initial notification still `PENDING` is cancelled so it is not sent after cancellation/expiry.
+- `ACCEPTED` requests never expire automatically. `CANCELLED`, `EXPIRED`, and past-due unanswered requests are excluded from support member inboxes and reject late answers with `409`. Late notification results never overwrite `CANCELLED` or `EXPIRED`.
+
+
+### US32: Notify families of a closure
+
+> Proposed with the implementation, as the story had no acceptance criteria in the snapshot. To be confirmed by the team.
+
+```gherkin
+Given an authenticated caregiver,
+When they mark a service as one they rely on,
+Then the service appears in their followed-services list and they can stop following it at any time.
+And only the authenticated caregiver can see or change their own followed services and alerts.
+
+Given a service has caregivers following it and its status changes from a non-closed state to CLOSED or TEMPORARILY_CLOSED,
+When the provider publishes the update,
+Then one closure notification per relying caregiver is written to the transactional outbox in the same transaction as the status update and audit record.
+And a caregiver who is not following the service is not notified.
+
+Given a service is already closed and the provider publishes CLOSED again,
+Then no duplicate closure notification is sent for the same closure episode.
+Given the service reopens and closes again,
+Then the new closure is a separate notification episode.
+
+Given a caregiver has a pending closure alert and stops following the service before delivery,
+Then that pending alert is cancelled and never delivered.
+Given a closure alert was already delivered,
+Then stopping to follow the service keeps it in the caregiver's alert history.
+
+Given the outbox delivery fails,
+Then the closure alert is retried a bounded number of times with the same idempotent delivery key, never producing duplicates.
+And a closure notification never changes any support request's state.
+
+Given a caregiver receives a closure alert,
+Then the alert and the followed-services dashboard section show the pt-PT closure message and offer a prominent way to search for an alternative (and call the service) while confirming that availability is not guaranteed.
+```
+
+Additional invariants enforced by the implementation:
+- `GET`/`PUT`/`DELETE /api/v1/caregivers/me/relied-services[/{serviceId}]` and
+  `GET /api/v1/caregivers/me/closure-notifications` require the `CAREGIVER` role (`401` unauthenticated, `403`
+  other roles or no caregiver profile). Following and unfollowing are idempotent; unknown services return `404`.
+- Closure alerts use the existing transactional outbox with `kind = SERVICE_CLOSURE` and no
+  `support_request_id`. The outbox row has a deterministic `delivery_key` per service, caregiver and closure
+  episode; provider status updates lock the service row so concurrent closes cannot duplicate notifications.
+  If the status update or audit record rolls back, the closure outbox rows roll back with it.
+- Alert messages contain only Tier 3 public/operational data (service name, coarse location, closed or
+  temporarily closed) and are delivered to the relying caregiver's phone number; cancelled alerts are hidden
+  from `GET /closure-notifications` and from the dashboard.
+
 ### US27: Set up the care profile on behalf of a caregiver
 
 Scope note (draft for team review): US27 delivers **assisted setup in the caregiver's own authenticated session** — a family member guides or operates the UI next to the caregiver. It does **not** grant cross-account access or delegation; that is separate functionality covered by US26.
@@ -1244,6 +1341,30 @@ When they submit a report,
 Then the backend must reject the operation as unauthorized.
 ```
 
+### US29: Show community reports separate from Official
+
+> Proposed with the implementation, as the story had no acceptance criteria. To be confirmed by the team.
+
+```gherkin
+Given a service with provider information and community reports,
+When it is shown in the search results or the service details,
+Then the two must appear in separate sections, each with its own title,
+And the reports must be marked "Não oficial" in text, not only by colour.
+
+Given any service in the search results or the service details,
+When its status is shown,
+Then a label next to it must say whether it is official or from an unverified source,
+And community reports must never change that status or label.
+
+Given a service of an unverified organisation,
+When it is displayed,
+Then it must not be described as official or as a community report.
+
+Given an answer from the assistant that lists services,
+When it is displayed,
+Then it must say that it uses only verified providers' information and where to find community reports.
+```
+
 ### US26: Grant a family member access to a care profile
 
 > Proposed with the implementation, as the story had no acceptance criteria. To be confirmed by the team.
@@ -1268,14 +1389,45 @@ When that person makes the next request for the profile,
 Then the backend must reject it.
 ```
 
+### US43: Forms and dashboard on mobile
+
+Covers login, care profile, emergency contacts, support request and the quick-access dashboard. "Mobile" means viewports
+narrower than 768px; from 768px up the desktop layout is unchanged.
+
+```gherkin
+Given a mobile screen,
+When the user fills in a form,
+Then fields take the full width, labels sit above the fields,
+And the on-screen keyboard does not hide the submit button.
+
+Given the quick-access dashboard on a mobile screen,
+Then the 1-click search shortcuts are shown in a 1- or 2-column grid.
+```
+
+### US44: Assistant and provider views on mobile
+
+"Mobile" means viewports narrower than 768px; from 768px up the desktop layout is unchanged.
+
+```gherkin
+Given a mobile screen,
+When the caregiver uses the assistant,
+Then the input box stays fixed at the bottom of the screen,
+And answers are shown with a "Call / Contact" button for each service that has a telephone number,
+And the end of the last answer can be scrolled clear of the input box.
+
+Given a provider on a mobile screen,
+When they update a service's status,
+Then they can do it without horizontal scrolling.
+```
+
 # Release Plan
 The release plan follows the story map. **Allocation of stories to the actual sprints is still to be agreed by the team** (it depends on estimates and on the assignment's sprint requirements). The team consists of 4 members (Manuel Sá - PM/DEV, Carlos Lopes - SM/DEV, Filipe Magalhães - BA/DEV, Guilherme Rodrigues - QA/DEV).
 
 | Release | Goal | Stories |
 | ---| ---| --- |
 | Release 1: Walking skeleton | Thinnest end-to-end version: a caregiver logs in, finds a service (standard or AI search), checks it and calls, and sends a support request; a verified provider updates status. | US01–US16 + cross-cutting (US33–US40): 97 pts |
-| Release 2 | Extend the skeleton: dashboard, filters, expiry warnings, request responses and status, provider validity, correction and audit, assisted caregiver profile setup. | US17–US25, US27: 33 pts |
-| Release n (later) | Later ideas: cross-account family access delegation (US26), community reports, multi-recipient requests, closure notifications. | US26, US28–US32: 26 pts |
+| Release 2 | Extend the skeleton: dashboard, filters, expiry warnings, request responses and status, provider validity, correction and audit, assisted caregiver profile setup, service closure notifications. | US17–US25, US27, US32: 38 pts |
+| Release n (later) | Later ideas: cross-account family access delegation (US26), community reports, multi-recipient requests. | US26, US28–US31: 21 pts |
 
 The initial release focuses on an urban pilot deployment (e.g., Porto / Campanhã / Boavista) to validate core assumptions with informal caregivers and local service providers.
 
@@ -1376,6 +1528,10 @@ All REST endpoints operate over HTTPS (`/api/v1`) using JSON payloads. JWT beare
     ```[cite: 2]
     ```
     *   Response (`201 Created`): `{ "id": "request-uuid", "status": "PENDING" }`
+*   `POST /api/v1/support-requests/volunteers` _(Caregiver Role, US46)_
+    *   Payload: `{ "district": "PORTO", "supportType": "SHOPPING", "neededAt": "2026-12-01T10:00:00Z", "note": "optional, max. 200 characters" }`
+    *   Response (`201 Created`): `{ "id": "request-uuid", "audience": "VOLUNTEERS", "status": "OPEN", "district": "PORTO", ... }`
+    *   Errors: `400` invalid input, `401`/`403` not a caregiver, `409` already 3 open volunteer requests.
 *   `PATCH /api/v1/support-requests/{id}/status` _(Volunteer / Backup Role)_
     *   Payload: `{ "status": "ACCEPTED" }`
     *   Response (`200 OK`): `{ "id": "request-uuid", "status": "ACCEPTED" }`
@@ -2392,6 +2548,7 @@ Access control enforces role-based isolation at the API controller and service l
 | `POST /api/v1/caregivers/{id}/recipients` | no | yes (Own Profile) | no | no | yes |
 | `PATCH /api/v1/services/{id}/status` | no | no | yes (Own Org) | no | yes |
 | `POST /api/v1/support-requests` | no | yes | no | no | yes |
+| `POST /api/v1/support-requests/volunteers` | no | yes (Own Profile) | no | no | no |
 | `PATCH /api/v1/support-requests/{id}/status` | no | no | no | yes (Assigned) | yes |
 | `POST /api/v1/ai/navigate` | no | yes | yes | yes | yes |
 

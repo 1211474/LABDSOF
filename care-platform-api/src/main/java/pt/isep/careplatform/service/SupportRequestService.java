@@ -6,26 +6,43 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import pt.isep.careplatform.dto.SupportRequestRequest;
 import pt.isep.careplatform.dto.SupportRequestResponse;
+import pt.isep.careplatform.dto.SupportRequestBatchRequest;
+import pt.isep.careplatform.dto.SupportRequestBatchResponse;
+import pt.isep.careplatform.dto.VolunteerSupportRequestRequest;
 import pt.isep.careplatform.entity.Caregiver;
 import pt.isep.careplatform.entity.EmergencyContact;
+import pt.isep.careplatform.entity.NotificationKind;
 import pt.isep.careplatform.entity.NotificationOutbox;
+import pt.isep.careplatform.entity.OutboxStatus;
 import pt.isep.careplatform.entity.SupportRequest;
+import pt.isep.careplatform.entity.SupportRequestAudience;
+import pt.isep.careplatform.entity.SupportRequestBatch;
+import pt.isep.careplatform.entity.SupportRequestStatus;
+import pt.isep.careplatform.entity.SupportTaskCategory;
 import pt.isep.careplatform.repository.CaregiverRepository;
 import pt.isep.careplatform.repository.EmergencyContactRepository;
 import pt.isep.careplatform.repository.NotificationOutboxRepository;
 import pt.isep.careplatform.repository.SupportRequestRepository;
+import pt.isep.careplatform.repository.SupportRequestBatchRepository;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.HashSet;
+import java.util.ArrayList;
 import java.util.UUID;
 
 @Service
 public class SupportRequestService {
 
+    private static final int MAX_OPEN_VOLUNTEER_REQUESTS = 3;
+    private static final int MAX_NOTE_LENGTH = 200;
+
     private final CaregiverRepository caregiverRepository;
     private final EmergencyContactRepository emergencyContactRepository;
     private final SupportRequestRepository supportRequestRepository;
+    private final SupportRequestBatchRepository supportRequestBatchRepository;
     private final NotificationOutboxRepository outboxRepository;
     private final Clock clock;
 
@@ -33,12 +50,14 @@ public class SupportRequestService {
             CaregiverRepository caregiverRepository,
             EmergencyContactRepository emergencyContactRepository,
             SupportRequestRepository supportRequestRepository,
+            SupportRequestBatchRepository supportRequestBatchRepository,
             NotificationOutboxRepository outboxRepository,
             Clock clock
     ) {
         this.caregiverRepository = caregiverRepository;
         this.emergencyContactRepository = emergencyContactRepository;
         this.supportRequestRepository = supportRequestRepository;
+        this.supportRequestBatchRepository = supportRequestBatchRepository;
         this.outboxRepository = outboxRepository;
         this.clock = clock;
     }
@@ -66,11 +85,100 @@ public class SupportRequestService {
                 savedRequest,
                 UUID.randomUUID(),
                 contact.getPhoneNumber(),
-                buildMessage(request),
+                buildMessage(request.taskCategory(), request.coarseLocation(), request.neededAt()),
                 now
         ));
 
         return SupportRequestResponse.from(savedRequest, outbox);
+    }
+
+    @Transactional
+    public SupportRequestBatchResponse createBatch(String email, SupportRequestBatchRequest request) {
+        Caregiver caregiver = caregiverRepository.findByUser_EmailIgnoreCase(email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Perfil de cuidador não encontrado"));
+        if (new HashSet<>(request.recipientContactIds()).size() != request.recipientContactIds().size()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selecione cada contacto apenas uma vez.");
+        }
+
+        List<EmergencyContact> contacts = request.recipientContactIds().stream()
+                .map(contactId -> emergencyContactRepository
+                        .findByIdAndCaregiver_Id(contactId, caregiver.getId())
+                        .orElseThrow(() -> new ResponseStatusException(
+                                HttpStatus.NOT_FOUND, "Contacto de apoio não encontrado")))
+                .toList();
+
+        Instant now = clock.instant();
+        SupportRequestBatch batch = supportRequestBatchRepository.save(new SupportRequestBatch(caregiver, now));
+        String coarseLocation = request.coarseLocation().trim();
+        List<SupportRequestResponse> responses = new ArrayList<>(contacts.size());
+        for (EmergencyContact contact : contacts) {
+            SupportRequest savedRequest = supportRequestRepository.save(new SupportRequest(
+                    caregiver,
+                    contact,
+                    request.taskCategory(),
+                    coarseLocation,
+                    request.neededAt(),
+                    now,
+                    batch
+            ));
+            NotificationOutbox outbox = outboxRepository.save(new NotificationOutbox(
+                    savedRequest,
+                    UUID.randomUUID(),
+                    contact.getPhoneNumber(),
+                    buildMessage(request.taskCategory(), coarseLocation, request.neededAt()),
+                    now
+            ));
+            responses.add(SupportRequestResponse.from(savedRequest, outbox));
+        }
+        return new SupportRequestBatchResponse(responses);
+    }
+
+    /**
+     * Opens a request to the volunteers of a district (US46). It writes no outbox row: telling
+     * volunteers about it is a separate story (US47).
+     */
+    @Transactional
+    public SupportRequestResponse createForVolunteers(String email, VolunteerSupportRequestRequest request) {
+        UUID caregiverId = caregiverRepository.findByUser_EmailIgnoreCase(email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Perfil de cuidador não encontrado"))
+                .getId();
+
+        Instant now = clock.instant();
+        if (!request.neededAt().isAfter(now)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A data e hora têm de ser no futuro.");
+        }
+        String note = normalizeNote(request.note());
+
+        // The lock is held until commit, so simultaneous creations are counted one after the other.
+        Caregiver caregiver = caregiverRepository.findWithLockById(caregiverId).orElseThrow();
+        long open = supportRequestRepository.countByCaregiver_IdAndAudienceAndStatusAndNeededAtAfter(
+                caregiverId, SupportRequestAudience.VOLUNTEERS, SupportRequestStatus.OPEN, now);
+        if (open >= MAX_OPEN_VOLUNTEER_REQUESTS) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Já tem 3 pedidos a voluntários em aberto. Cancele um ou aguarde que expire.");
+        }
+
+        SupportRequest saved = supportRequestRepository.save(SupportRequest.forVolunteers(
+                caregiver,
+                SupportTaskCategory.valueOf(request.supportType().name()),
+                request.district(),
+                request.neededAt(),
+                note,
+                now
+        ));
+        return SupportRequestResponse.from(saved, null);
+    }
+
+    private String normalizeNote(String note) {
+        if (note == null || note.isBlank()) {
+            return null;
+        }
+        String trimmed = note.strip();
+        if (trimmed.length() > MAX_NOTE_LENGTH) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "A nota não pode ter mais de 200 caracteres.");
+        }
+        return trimmed;
     }
 
     @Transactional(readOnly = true)
@@ -93,18 +201,82 @@ public class SupportRequestService {
                 .toList();
     }
 
+    /**
+     * Cancels an OPEN (unaccepted) or ACCEPTED request owned by the caregiver (US50). If it has a
+     * recipient contact, also enqueues a cancellation notification in the same transaction and suppresses any initial notification
+     * still waiting to be sent. Repeating a cancellation is idempotent.
+     */
+    @Transactional
+    public SupportRequestResponse cancel(String email, UUID id) {
+        SupportRequest request = supportRequestRepository.findWithLockById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Pedido de apoio não encontrado"));
+        if (!request.getCaregiver().getUser().getEmail().equalsIgnoreCase(email)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Pedido de apoio não encontrado");
+        }
+
+        if (request.getStatus() != SupportRequestStatus.CANCELLED) {
+            if (!request.isCancellable()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Este pedido já não pode ser cancelado.");
+            }
+
+            boolean hadAssignedVolunteer = request.getStatus() == SupportRequestStatus.ACCEPTED;
+            request.cancel();
+            suppressPendingRequestNotifications(id);
+            enqueueCancellationNotification(request, hadAssignedVolunteer, clock.instant());
+        }
+
+        return toResponse(request);
+    }
+
+    private void suppressPendingRequestNotifications(UUID requestId) {
+        for (NotificationOutbox outbox : outboxRepository.findBySupportRequest_IdAndKindAndStatus(
+                requestId, NotificationKind.REQUEST_CREATED, OutboxStatus.PENDING)) {
+            outbox.markCancelled();
+        }
+    }
+
+    private void enqueueCancellationNotification(SupportRequest request, boolean hadAssignedVolunteer, Instant now) {
+        // Nobody to tell: a volunteer request (US46), or one whose contact was removed.
+        if (request.getRecipientContact() == null
+                || outboxRepository.existsBySupportRequest_IdAndKind(request.getId(), NotificationKind.REQUEST_CANCELLED)) {
+            return;
+        }
+
+        UUID deliveryKey = UUID.nameUUIDFromBytes(
+                ("support-request-cancelled:" + request.getId()).getBytes(StandardCharsets.UTF_8));
+        String message = hadAssignedVolunteer
+                ? "Pedido de apoio cancelado: %s em %s, para %s. O pedido que aceitou foi cancelado; não é necessário comparecer."
+                        .formatted(request.getTaskCategory(), request.getCoarseLocation(), request.getNeededAt())
+                : "Pedido de apoio cancelado: %s em %s, para %s. O pedido já não é necessário."
+                        .formatted(request.getTaskCategory(), request.getCoarseLocation(), request.getNeededAt());
+
+        outboxRepository.save(new NotificationOutbox(
+                request,
+                deliveryKey,
+                request.getRecipientContact().getPhoneNumber(),
+                message,
+                now,
+                NotificationKind.REQUEST_CANCELLED
+        ));
+    }
+
     private SupportRequestResponse toResponse(SupportRequest request) {
-        NotificationOutbox outbox = outboxRepository.findBySupportRequest_Id(request.getId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Notificação do pedido não encontrada"));
+        NotificationOutbox outbox = outboxRepository.findBySupportRequest_IdAndKind(
+                        request.getId(), NotificationKind.REQUEST_CREATED)
+                .orElse(null);
         return SupportRequestResponse.from(request, outbox);
     }
 
-    private String buildMessage(SupportRequestRequest request) {
+    private String buildMessage(
+            SupportTaskCategory taskCategory,
+            String coarseLocation,
+            Instant neededAt
+    ) {
         return "Pedido de apoio: %s em %s, para %s. Confirme a disponibilidade na plataforma."
                 .formatted(
-                        request.taskCategory(),
-                        request.coarseLocation().trim(),
-                        request.neededAt()
+                        taskCategory,
+                        coarseLocation.trim(),
+                        neededAt
                 );
     }
 }

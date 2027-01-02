@@ -13,9 +13,12 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import pt.isep.careplatform.dto.AssignedSupportRequestResponse;
+import pt.isep.careplatform.dto.SupportRequestBatchRequest;
+import pt.isep.careplatform.dto.SupportRequestBatchResponse;
 import pt.isep.careplatform.dto.SupportRequestAnswerRequest;
 import pt.isep.careplatform.dto.SupportRequestRequest;
 import pt.isep.careplatform.dto.SupportRequestResponse;
+import pt.isep.careplatform.dto.VolunteerSupportRequestRequest;
 import pt.isep.careplatform.service.SupportRequestAnswerService;
 import pt.isep.careplatform.service.SupportRequestService;
 
@@ -46,6 +49,26 @@ public class SupportRequestController {
         return supportRequestService.create(authentication.getName(), request);
     }
 
+    @PostMapping("/batch")
+    @PreAuthorize("hasRole('CAREGIVER')")
+    @ResponseStatus(HttpStatus.CREATED)
+    public SupportRequestBatchResponse createBatch(
+            Authentication authentication,
+            @Valid @RequestBody SupportRequestBatchRequest request
+    ) {
+        return supportRequestService.createBatch(authentication.getName(), request);
+    }
+
+    @PostMapping("/volunteers")
+    @PreAuthorize("hasRole('CAREGIVER')")
+    @ResponseStatus(HttpStatus.CREATED)
+    public SupportRequestResponse createForVolunteers(
+            Authentication authentication,
+            @Valid @RequestBody VolunteerSupportRequestRequest request
+    ) {
+        return supportRequestService.createForVolunteers(authentication.getName(), request);
+    }
+
     @GetMapping
     public List<SupportRequestResponse> list(Authentication authentication) {
         return supportRequestService.listForCaregiver(authentication.getName());
@@ -65,6 +88,12 @@ public class SupportRequestController {
             @Valid @RequestBody SupportRequestAnswerRequest request
     ) {
         return answerService.answer(authentication.getName(), id, request.status());
+    }
+
+    @PatchMapping("/{id}/cancel")
+    @PreAuthorize("hasRole('CAREGIVER')")
+    public SupportRequestResponse cancel(Authentication authentication, @PathVariable UUID id) {
+        return supportRequestService.cancel(authentication.getName(), id);
     }
 
     @GetMapping("/{id}")
