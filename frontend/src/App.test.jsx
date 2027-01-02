@@ -2457,4 +2457,237 @@ describe('App', () => {
       expect(await within(detail).findByText(/sessão não permite acompanhar serviços/i)).toBeInTheDocument()
     })
   })
+
+  describe('requesting support from volunteers', () => {
+    const neededAt = '2027-12-05T10:00'
+    const volunteerRequest = {
+      id: 'request-v1',
+      audience: 'VOLUNTEERS',
+      district: 'PORTO',
+      note: 'Saco pesado',
+      recipientContactId: null,
+      taskCategory: 'SHOPPING',
+      coarseLocation: 'Porto',
+      neededAt: '2027-12-05T10:00:00Z',
+      status: 'OPEN',
+      notification: null
+    }
+
+    function mockApi(createResponse, initialRequests = []) {
+      const submitted = []
+      global.fetch = vi.fn((url, options = {}) => {
+        if (url === '/api/v1/auth/login') {
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({ token: 'caregiver-token', role: 'CAREGIVER', permissions: [] })
+          })
+        }
+        if (url === '/api/v1/caregivers/me') {
+          return Promise.resolve({ ok: true, json: async () => ({ ...dashboardProfile, emergencyContacts: [] }) })
+        }
+        if (url === '/api/v1/support-requests/volunteers') {
+          submitted.push(JSON.parse(options.body))
+          return Promise.resolve(createResponse)
+        }
+        if (url === '/api/v1/support-requests') {
+          return Promise.resolve({ ok: true, json: async () => initialRequests })
+        }
+        if (url === '/api/v1/support-requests/request-v1/cancel') {
+          return Promise.resolve({ ok: true, json: async () => ({ ...volunteerRequest, status: 'CANCELLED' }) })
+        }
+        return Promise.resolve({ ok: true, json: async () => services })
+      })
+      return submitted
+    }
+
+    async function openVolunteerForm() {
+      await loginAsCaregiverToDashboard()
+      await openNetworkPage()
+      return screen.findByRole('form', { name: 'Pedir apoio a voluntários' })
+    }
+
+    function fillAndSubmit(form, note = '') {
+      fireEvent.change(within(form).getByLabelText('Distrito'), { target: { value: 'PORTO' } })
+      fireEvent.change(within(form).getByLabelText('Tipo de apoio'), { target: { value: 'SHOPPING' } })
+      fireEvent.change(within(form).getByLabelText('Data e hora'), { target: { value: neededAt } })
+      fireEvent.change(within(form).getByLabelText('Nota curta (opcional)'), { target: { value: note } })
+      fireEvent.click(within(form).getByRole('button', { name: 'Criar pedido a voluntários' }))
+    }
+
+    it('offers only coarse fields and the emergency notice, even without emergency contacts', async () => {
+      mockApi({ ok: true, json: async () => volunteerRequest })
+      const form = await openVolunteerForm()
+
+      expect(within(form).getByText('Em caso de emergência ligue 112')).toBeVisible()
+      expect(within(form).getByLabelText('Distrito').querySelectorAll('option')).toHaveLength(21)
+      expect(within(form).getByLabelText('Tipo de apoio').querySelectorAll('option')).toHaveLength(7)
+      expect(within(form).getByLabelText('Nota curta (opcional)')).toHaveAttribute('maxLength', '200')
+      expect(within(form).getByText(/Não inclua dados de saúde nem dados pessoais/)).toBeInTheDocument()
+      expect(form.querySelectorAll('input[type="file"]')).toHaveLength(0)
+      expect(form.querySelectorAll('input, select, textarea')).toHaveLength(4)
+      expect(within(form).getByRole('button', { name: 'Criar pedido a voluntários' })).toBeEnabled()
+    })
+
+    it('creates an open request and lists it on the dashboard without claiming anyone was notified', async () => {
+      const submitted = mockApi({ ok: true, status: 201, json: async () => volunteerRequest })
+      const form = await openVolunteerForm()
+
+      fillAndSubmit(form, '  Saco pesado  ')
+
+      expect(await within(form).findByRole('status')).toHaveTextContent('Pedido registado e aberto.')
+      expect(submitted).toEqual([{
+        district: 'PORTO',
+        supportType: 'SHOPPING',
+        neededAt: new Date(neededAt).toISOString(),
+        note: 'Saco pesado'
+      }])
+      expect(form).not.toHaveTextContent(/notificad/i)
+    })
+
+    it('shows a volunteer request on the dashboard and cancels it without a notification message', async () => {
+      mockApi({ ok: true, json: async () => volunteerRequest }, [volunteerRequest])
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      await loginAsCaregiverToDashboard()
+      const section = screen.getByRole('region', { name: 'Os meus pedidos de apoio' })
+
+      expect(await within(section).findByText('Aberto')).toBeInTheDocument()
+      expect(within(section).getByText('Compras')).toBeInTheDocument()
+      expect(within(section).getByText('Pedido a voluntários')).toBeInTheDocument()
+      expect(within(section).getByText('Nota: Saco pesado')).toBeInTheDocument()
+      expect(section).not.toHaveTextContent(/notifica/i)
+
+      fireEvent.click(within(section).getByRole('button', { name: 'Cancelar pedido' }))
+
+      expect(await within(section).findByText('Cancelado')).toBeInTheDocument()
+      expect(within(section).getByRole('status')).toHaveTextContent(/^Pedido cancelado\.$/)
+    })
+
+    it.each([
+      [409, /limite de 3 pedidos abertos a voluntários\. Cancele um .* aguarde que expire/],
+      [400, /Confirme o distrito, o tipo de apoio, a data e hora/],
+      [401, /Inicie sessão novamente como cuidador/],
+      [403, /Inicie sessão novamente como cuidador/],
+      [500, /Não foi possível criar o pedido a voluntários\. Tente novamente\./]
+    ])('explains a rejected request by HTTP status %i and keeps the input', async (httpStatus, message) => {
+      mockApi({ ok: false, status: httpStatus, json: async () => ({ detail: 'server text' }) })
+      const form = await openVolunteerForm()
+
+      fillAndSubmit(form, 'Saco pesado')
+
+      expect(await within(form).findByRole('alert')).toHaveTextContent(message)
+      expect(within(form).getByLabelText('Nota curta (opcional)')).toHaveValue('Saco pesado')
+      expect(within(form).queryByRole('status')).not.toBeInTheDocument()
+    })
+  })
+
+  // jsdom does no layout: these cover structure and behaviour, not how the views look on a phone.
+  describe('assistant and provider views on mobile (US44)', () => {
+    const answer = {
+      answer: 'Encontrei 2 resultados para farmácias.',
+      services: [
+        services[0],
+        { ...services[0], id: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', name: 'Farmácia sem telefone', contactPhone: '' }
+      ],
+      isFallback: false,
+      limitations: ['A disponibilidade em tempo real não é garantida.']
+    }
+
+    afterEach(() => {
+      delete Element.prototype.scrollIntoView
+    })
+
+    async function ask(response) {
+      global.fetch = vi.fn((url) => (
+        url === '/api/v1/ai/navigate'
+          ? Promise.resolve(response)
+          : Promise.resolve({ ok: true, json: async () => services })
+      ))
+      render(<App />)
+      await openAssistantPage()
+      fireEvent.change(screen.getByLabelText('Qual é a sua necessidade?'), { target: { value: 'farmácias' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Procurar ajuda' }))
+    }
+
+    function pinInputBar() {
+      const original = window.getComputedStyle.bind(window)
+      vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => (
+        element.dataset?.testid === 'assistant-input-bar' ? { position: 'fixed' } : original(element, pseudo)
+      ))
+    }
+
+    it('keeps the question and its button together in the input bar, only in the assistant view', async () => {
+      global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => services })
+      render(<App />)
+      await openAssistantPage()
+
+      const bar = screen.getByTestId('assistant-input-bar')
+      expect(within(bar).getByRole('textbox', { name: 'Qual é a sua necessidade?' })).toBeInTheDocument()
+      expect(within(bar).getByRole('button', { name: 'Procurar ajuda' })).toHaveAttribute('type', 'submit')
+      expect(bar).toBeVisible()
+
+      fireEvent.click(screen.getByRole('link', { name: 'Encontrar serviços' }))
+      await waitFor(() => expect(bar).not.toBeVisible())
+    })
+
+    it('offers a call action only for the answered services that have a phone number', async () => {
+      await ask({ ok: true, json: async () => answer })
+
+      const withPhone = (await screen.findByText('Farmácia da Boavista', { selector: 'li > span' })).closest('li')
+      expect(within(withPhone).getByRole('link', { name: 'Ligar para Farmácia da Boavista' }))
+        .toHaveAttribute('href', 'tel:+351220000001')
+      const withoutPhone = screen.getByText('Farmácia sem telefone').closest('li')
+      expect(within(withoutPhone).queryByRole('link')).not.toBeInTheDocument()
+      expect(within(withoutPhone).getByText('Contacto telefónico indisponível.')).toBeInTheDocument()
+    })
+
+    it.each([
+      ['answer', { ok: true, json: async () => answer }, 'Encontrei 2 resultados para farmácias.'],
+      ['error', { ok: false, json: async () => ({}) }, 'O assistente está temporariamente indisponível.']
+    ])('brings a new %s into view when the input bar is pinned to the bottom', async (_, response, text) => {
+      Element.prototype.scrollIntoView = vi.fn()
+      pinInputBar()
+      await ask(response)
+
+      await screen.findByText(text)
+      expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
+    })
+
+    it('does not move the page when the input bar is in the normal flow', async () => {
+      Element.prototype.scrollIntoView = vi.fn()
+      await ask({ ok: true, json: async () => answer })
+
+      await screen.findByText(answer.answer)
+      expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
+    })
+
+    it('lets a provider change the status of a service', async () => {
+      const saves = []
+      global.fetch = vi.fn((url, options = {}) => {
+        if (url === '/api/v1/auth/login') {
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({ token: 'provider-token', role: 'PROVIDER', permissions: [] })
+          })
+        }
+        if (url.endsWith('/provider-status')) {
+          saves.push(JSON.parse(options.body))
+          return Promise.resolve({ ok: true, json: async () => ({ ...services[0], currentStatus: 'CLOSED' }) })
+        }
+        return Promise.resolve({ ok: true, json: async () => [services[0]] })
+      })
+      render(<App />)
+      await openLoginPage()
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'sofia@example.com' } })
+      fireEvent.change(screen.getByLabelText('Palavra-passe'), { target: { value: 'password' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Entrar' }))
+
+      fireEvent.change(await screen.findByLabelText('Estado de funcionamento'), { target: { value: 'CLOSED' } })
+      fireEvent.change(screen.getByLabelText('Informação válida até'), { target: { value: '2999-01-01T10:00' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar estado oficial' }))
+
+      expect(await screen.findByText('Farmácia da Boavista: estado oficial guardado.')).toBeInTheDocument()
+      expect(saves).toHaveLength(1)
+      expect(saves[0].status).toBe('CLOSED')
+    })
+  })
 })

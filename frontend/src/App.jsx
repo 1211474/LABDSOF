@@ -8,6 +8,7 @@ import {
   cancelSupportRequest,
   createCaregiverProfile,
   createSupportRequest,
+  createVolunteerSupportRequest,
   fetchAccessGrants,
   createVolunteerProfile,
   fetchCaregiverProfile,
@@ -140,6 +141,7 @@ const SUPPORT_TASK_CATEGORIES = [
   ['MEAL_PREPARATION', 'Preparação de refeições'],
   ['COMPANIONSHIP', 'Fazer companhia'],
   ['TRANSPORT', 'Transporte'],
+  ['SHOPPING', 'Compras'],
   ['OTHER_NON_MEDICAL', 'Outra tarefa não médica']
 ]
 
@@ -148,6 +150,7 @@ const SUPPORT_TASK_CATEGORY_LABELS = SUPPORT_TASK_LABELS
 
 const SUPPORT_REQUEST_STATUS_LABELS = {
   CREATED: 'Pedido criado',
+  OPEN: 'Aberto',
   NOTIFIED: 'Contacto notificado',
   NOTIFICATION_FAILED: 'Notificação não enviada',
   ACCEPTED: 'Aceite',
@@ -158,6 +161,7 @@ const SUPPORT_REQUEST_STATUS_LABELS = {
 
 const CANCELLABLE_SUPPORT_REQUEST_STATUSES = [
   'CREATED',
+  'OPEN',
   'NOTIFIED',
   'NOTIFICATION_FAILED',
   'ACCEPTED'
@@ -1505,6 +1509,128 @@ function VolunteerProfilePanel() {
   )
 }
 
+function volunteerRequestErrorMessage(status) {
+  if (status === 409) {
+    return 'Atingiu o limite de 3 pedidos abertos a voluntários. Cancele um em «Os meus pedidos de apoio» ou aguarde que expire antes de criar outro.'
+  }
+  if (status === 400) return 'Confirme o distrito, o tipo de apoio, a data e hora (no futuro) e a nota.'
+  if (status === 401 || status === 403) {
+    return 'A sua sessão não permite criar este pedido. Inicie sessão novamente como cuidador.'
+  }
+  return 'Não foi possível criar o pedido a voluntários. Tente novamente.'
+}
+
+function VolunteerSupportRequestForm({ onCreated }) {
+  const [district, setDistrict] = useState('')
+  const [supportType, setSupportType] = useState('')
+  const [neededAt, setNeededAt] = useState('')
+  const [note, setNote] = useState('')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState('')
+  const [created, setCreated] = useState(false)
+
+  async function handleSubmit(event) {
+    event.preventDefault()
+    setSending(true)
+    setError('')
+    setCreated(false)
+    try {
+      const request = await createVolunteerSupportRequest({
+        district,
+        supportType,
+        neededAt: new Date(neededAt).toISOString(),
+        note: note.trim() || null
+      })
+      onCreated(request)
+      setNeededAt('')
+      setNote('')
+      setCreated(true)
+    } catch (requestError) {
+      setError(volunteerRequestErrorMessage(requestError.status))
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const fieldClass = 'mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg'
+
+  return (
+    <form
+      className="mt-6 border-t-2 border-emerald-200 pt-5"
+      onSubmit={handleSubmit}
+      aria-labelledby="volunteer-request-title"
+    >
+      <h3 id="volunteer-request-title" className="text-xl font-bold">Pedir apoio a voluntários</h3>
+      <p className="mt-2 text-slate-800">
+        Para quando a sua rede habitual não pode ajudar. O pedido fica aberto no distrito escolhido,
+        sem garantia de que haja um voluntário disponível.
+      </p>
+      <p className="mt-3 rounded-xl border-2 border-red-800 bg-red-50 p-3 text-lg font-bold text-red-950">
+        Em caso de emergência ligue 112
+      </p>
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <label>
+          <span className="block font-semibold">Distrito</span>
+          <select className={fieldClass} value={district} onChange={(event) => setDistrict(event.target.value)} required>
+            <option value="" disabled>Selecione um distrito</option>
+            {PORTUGAL_DISTRICTS.map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span className="block font-semibold">Tipo de apoio</span>
+          <select className={fieldClass} value={supportType} onChange={(event) => setSupportType(event.target.value)} required>
+            <option value="" disabled>Selecione um tipo de apoio</option>
+            {VOLUNTEER_SUPPORT_TYPES.map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span className="block font-semibold">Data e hora</span>
+          <input
+            className={fieldClass}
+            type="datetime-local"
+            value={neededAt}
+            onChange={(event) => setNeededAt(event.target.value)}
+            min={formatLocalDateTime(new Date())}
+            required
+          />
+        </label>
+        <div>
+          <label className="block font-semibold" htmlFor="volunteer-request-note">Nota curta (opcional)</label>
+          <textarea
+            className={fieldClass}
+            id="volunteer-request-note"
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            maxLength={200}
+            rows={3}
+            aria-describedby="volunteer-request-note-hint"
+          />
+          <p id="volunteer-request-note-hint" className="mt-1 text-sm text-slate-700">
+            Até 200 caracteres. Não inclua dados de saúde nem dados pessoais (nomes, moradas ou telefones).
+          </p>
+        </div>
+      </div>
+      <button
+        className="mt-4 min-h-12 rounded-xl bg-emerald-800 px-6 py-3 text-lg font-bold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-60"
+        type="submit"
+        disabled={sending}
+      >
+        {sending ? 'A criar pedido...' : 'Criar pedido a voluntários'}
+      </button>
+      {error ? <p className="mt-3 font-semibold text-red-950" role="alert">{error}</p> : null}
+      {created ? (
+        <p className="mt-3 font-semibold text-emerald-950" role="status">
+          Pedido registado e aberto. Pode acompanhá-lo ou cancelá-lo em «Os meus pedidos de apoio», no Acesso rápido.
+        </p>
+      ) : null}
+    </form>
+  )
+}
+
 function AssignedSupportRequests() {
   const [requests, setRequests] = useState(null)
   const [error, setError] = useState('')
@@ -2070,6 +2196,8 @@ function AssistedProfileSetup({ accountEmail, profile, profileStatus, onProfileC
 export default function App() {
   const [authUser, setAuthUser] = useState(null)
   const [activeView, setActiveView] = useState(() => viewFromHash(window.location.hash))
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuButtonRef = useRef(null)
   const [largeText, setLargeText] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -2149,6 +2277,9 @@ export default function App() {
   const [location, setLocation] = useState('')
   const [accessibilityFilter, setAccessibilityFilter] = useState([])
   const [statusFilter, setStatusFilter] = useState('')
+  const [filtersOpen, setFiltersOpen] = useState(
+    () => typeof window.matchMedia !== 'function' || window.matchMedia('(min-width: 640px)').matches
+  )
   const [searchedFilters, setSearchedFilters] = useState({})
   const latestSearch = useRef(0)
   const focusResultsWhenReady = useRef(false)
@@ -2158,6 +2289,8 @@ export default function App() {
   const [assistantResult, setAssistantResult] = useState(null)
   const [assistantError, setAssistantError] = useState('')
   const [assistantLoading, setAssistantLoading] = useState(false)
+  const assistantForm = useRef(null)
+  const assistantResponse = useRef(null)
 
   useEffect(() => {
     document.documentElement.classList.toggle('large-text', largeText)
@@ -2165,13 +2298,26 @@ export default function App() {
   }, [largeText])
 
   useEffect(() => {
-    const handleHashChange = () => setActiveView(viewFromHash(window.location.hash))
+    const handleHashChange = () => {
+      setActiveView(viewFromHash(window.location.hash))
+      setMenuOpen(false)
+    }
     window.addEventListener('hashchange', handleHashChange)
     if (!window.location.hash) {
       window.location.hash = TOOL_ROUTES.services
     }
     return () => window.removeEventListener('hashchange', handleHashChange)
   }, [])
+
+  // With the question bar pinned to the bottom (small screens, set in CSS), a new answer
+  // would often start off screen, so bring it into view.
+  useEffect(() => {
+    if (!assistantResult && !assistantError) return
+    const form = assistantForm.current
+    if (form && window.getComputedStyle(form).position === 'fixed') {
+      assistantResponse.current?.scrollIntoView({ block: 'start' })
+    }
+  }, [assistantResult, assistantError])
 
   useEffect(() => {
     document.title = `${TOOL_TITLES[activeView]} | CareBnB`
@@ -2438,7 +2584,9 @@ export default function App() {
     try {
       const updated = await cancelSupportRequest(request.id)
       setSupportRequests((current) => current.map((item) => item.id === updated.id ? updated : item))
-      setSupportRequestCancelMessage('Pedido cancelado. Quem foi contactado será notificado.')
+      setSupportRequestCancelMessage(request.audience === 'VOLUNTEERS'
+        ? 'Pedido cancelado.'
+        : 'Pedido cancelado. Quem foi contactado será notificado.')
     } catch (requestError) {
       if (requestError.status === 409) {
         await loadSupportRequests()
@@ -2759,6 +2907,9 @@ export default function App() {
 
   function handleSearch(event) {
     event.preventDefault()
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 639px)').matches) {
+      setFiltersOpen(false)
+    }
     runSearch({ nextType: type })
   }
 
@@ -3098,11 +3249,29 @@ export default function App() {
         ) : null}
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+          <button
+            ref={menuButtonRef}
+            type="button"
+            className="inline-flex min-h-12 min-w-12 items-center justify-center gap-2 rounded-xl border-2 border-emerald-950 bg-white px-4 py-2 font-bold text-emerald-950 hover:bg-emerald-50 md:hidden"
+            aria-controls="main-navigation"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            <svg aria-hidden="true" focusable="false" className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d={menuOpen ? 'M5 5l14 14M19 5 5 19' : 'M3 6h18M3 12h18M3 18h18'} />
+            </svg>
+            {menuOpen ? 'Fechar menu' : 'Menu'}
+          </button>
           <nav
+            id="main-navigation"
             aria-label="Áreas da plataforma"
-            className={`flex flex-wrap gap-2 ${
-              authUser?.role === 'CAREGIVER' ? 'min-[360px]:max-sm:grid min-[360px]:max-sm:w-full min-[360px]:max-sm:grid-cols-2' : ''
-            }`}
+            className={`${menuOpen ? 'flex' : 'hidden'} w-full flex-col gap-2 md:flex md:w-auto md:flex-row md:flex-wrap`}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && menuOpen) {
+                setMenuOpen(false)
+                menuButtonRef.current?.focus()
+              }
+            }}
           >
             {[
               { id: 'dashboard', label: 'Acesso rápido', icon: 'dashboard', visible: authUser?.role === 'CAREGIVER' },
@@ -3124,6 +3293,10 @@ export default function App() {
                     : 'border-slate-300 bg-white text-slate-900 hover:bg-emerald-50'
                 }`}
                 href={`#${TOOL_ROUTES[item.id]}`}
+                onClick={() => {
+                  if (menuOpen) menuButtonRef.current?.focus()
+                  setMenuOpen(false)
+                }}
               >
                 <NavigationIcon name={item.icon} />
                 {item.label}
@@ -3477,9 +3650,16 @@ export default function App() {
                       {SUPPORT_REQUEST_STATUS_LABELS[request.status] ?? request.status}
                     </span>
                   </div>
-                  <p className="mt-2 text-sm text-slate-700">
-                    {NOTIFICATION_STATUS_LABELS[request.notification?.status] ?? 'Estado da notificação desconhecido.'}
-                  </p>
+                  {request.audience === 'VOLUNTEERS' ? (
+                    <div className="mt-2 text-sm text-slate-700">
+                      <p>Pedido a voluntários</p>
+                      {request.note ? <p className="break-words">Nota: {request.note}</p> : null}
+                    </div>
+                  ) : (
+                    <p className="mt-2 text-sm text-slate-700">
+                      {NOTIFICATION_STATUS_LABELS[request.notification?.status] ?? 'Estado da notificação desconhecido.'}
+                    </p>
+                  )}
                   {CANCELLABLE_SUPPORT_REQUEST_STATUSES.includes(request.status) ? (
                     <div className="mt-3">
                       <button
@@ -4097,7 +4277,7 @@ export default function App() {
                 Indique uma tarefa prática, uma zona aproximada e quando precisa de ajuda.
                 Não inclua diagnósticos, informação clínica ou uma morada.
               </p>
-              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <label>
                   <span className="block font-semibold">O que é necessário?</span>
                   <select
@@ -4193,6 +4373,11 @@ export default function App() {
               ) : null}
             </form>
           ) : null}
+          {careProfile ? (
+            <VolunteerSupportRequestForm
+              onCreated={(request) => setSupportRequests((current) => [request, ...current])}
+            />
+          ) : null}
         </section>
         {careProfile ? <FamilyAccess key={careProfile.id} caregiverId={careProfile.id} ownEmail={authUser.email} /> : null}
         </div>
@@ -4230,7 +4415,10 @@ export default function App() {
       </div>
       </div>
       {authUser?.role !== 'PROVIDER' ? (
-      <div hidden={activeView !== 'assistant'}>
+      <div
+        className="max-md:pb-[calc(4rem+env(safe-area-inset-bottom))]"
+        hidden={activeView !== 'assistant'}
+      >
       <ToolHeading
         name="assistant"
         title="Assistente de navegação"
@@ -4244,19 +4432,28 @@ export default function App() {
           Exemplo: “farmácias perto da Boavista”. Nesta fase, a pesquisa usa apenas o diretório verificado.
         </p>
 
-        <form className="mt-4 flex flex-col gap-3 sm:flex-row" onSubmit={handleAsk}>
-          <label className="flex-1">
-            <span className="block font-semibold">Qual é a sua necessidade?</span>
+        <form
+          ref={assistantForm}
+          className="mt-4 flex flex-col gap-3 sm:flex-row max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-10 max-md:mt-0 max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-2 max-md:gap-y-0 max-md:border-t-2 max-md:border-slate-500 max-md:bg-white max-md:px-3 max-md:pt-2 max-md:pb-[calc(0.5rem+env(safe-area-inset-bottom))]"
+          data-testid="assistant-input-bar"
+          onSubmit={handleAsk}
+        >
+          <div className="flex-1 max-md:contents">
+            <label className="block font-semibold max-md:col-span-2" htmlFor="assistant-question">
+              Qual é a sua necessidade?
+            </label>
             <input
-              className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+              id="assistant-question"
+              className="mt-1 min-h-12 w-full min-w-0 rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
               value={question}
               onChange={(event) => setQuestion(event.target.value)}
               placeholder="Ex.: farmácias perto da Boavista"
               type="text"
+              enterKeyHint="search"
             />
-          </label>
+          </div>
           <button
-            className="min-h-12 self-end rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 disabled:opacity-60"
+            className="min-h-12 self-end rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 disabled:opacity-60 max-md:max-w-32 max-md:px-3 max-md:py-1 max-md:leading-tight"
             type="submit"
             disabled={assistantLoading}
           >
@@ -4264,6 +4461,10 @@ export default function App() {
           </button>
         </form>
 
+        <div
+          ref={assistantResponse}
+          className="break-words max-md:[&_a]:scroll-mb-40"
+        >
         {assistantError ? (
           <div className="mt-4 rounded-xl border-2 border-red-700 bg-red-50 p-4 font-semibold text-red-950" role="alert">
             <p>{assistantError}</p>
@@ -4338,6 +4539,7 @@ export default function App() {
             ) : null}
           </div>
         ) : null}
+        </div>
       </section>
       </div>
       ) : activeView === 'assistant' ? (
@@ -4362,11 +4564,11 @@ export default function App() {
               {providerServices.map((service) => (
                 <form
                   key={service.id}
-                  className="grid gap-3 rounded-xl border-2 border-amber-300 bg-white p-4"
+                  className="grid grid-cols-1 gap-3 break-words rounded-xl border-2 border-amber-300 bg-white p-4"
                   onSubmit={(event) => void handleProviderStatusSave(event, service)}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-lg font-bold">{service.name}</h3>
+                    <h3 className="min-w-0 text-lg font-bold">{service.name}</h3>
                     {service.verified ? (
                       <span className="rounded-lg border-2 border-emerald-700 bg-emerald-50 px-3 py-1 text-sm font-bold text-emerald-950">
                         Estado Oficial
@@ -4377,7 +4579,7 @@ export default function App() {
                       </span>
                     )}
                   </div>
-                  <label className="grid gap-1">
+                  <label className="grid grid-cols-1 gap-1">
                     Estado de funcionamento
                     <select name="status" defaultValue={service.currentStatus} className="min-h-12 rounded-lg border-2 border-slate-500 bg-white px-3">
                       <option value="OPEN">Aberto</option>
@@ -4387,7 +4589,7 @@ export default function App() {
                     </select>
                   </label>
                   <RemovePublishedField field="STATUS" service={service} disabled={providerSavingId !== null} onRemove={handleProviderFieldRemoval} />
-                  <label className="grid gap-1">
+                  <label className="grid grid-cols-1 gap-1">
                     Horário
                     <input
                       name="operatingHours"
@@ -4397,7 +4599,7 @@ export default function App() {
                     />
                   </label>
                   <RemovePublishedField field="OPERATING_HOURS" service={service} disabled={providerSavingId !== null} onRemove={handleProviderFieldRemoval} />
-                  <label className="grid gap-1">
+                  <label className="grid grid-cols-1 gap-1">
                     Telefone do serviço
                     <input
                       name="contactPhone"
@@ -4408,7 +4610,7 @@ export default function App() {
                       className="min-h-12 rounded-lg border-2 border-slate-500 px-3"
                     />
                   </label>
-                  <fieldset>
+                  <fieldset className="min-w-0">
                     <legend>Acessibilidade do serviço</legend>
                     <div className="mt-1 grid gap-2 sm:grid-cols-2">
                       {ACCESSIBILITY_TAGS.map(([tag, label]) => (
@@ -4426,7 +4628,7 @@ export default function App() {
                     </div>
                   </fieldset>
                   <RemovePublishedField field="ACCESSIBILITY_TAGS" service={service} disabled={providerSavingId !== null} onRemove={handleProviderFieldRemoval} />
-                  <label className="grid gap-1">
+                  <label className="grid grid-cols-1 gap-1">
                     Aviso oficial
                     <textarea
                       name="officialNotice"
@@ -4437,7 +4639,7 @@ export default function App() {
                     />
                   </label>
                   <RemovePublishedField field="OFFICIAL_NOTICE" service={service} disabled={providerSavingId !== null} onRemove={handleProviderFieldRemoval} />
-                  <div className="grid gap-1">
+                  <div className="grid grid-cols-1 gap-1">
                     <label htmlFor={`valid-until-${service.id}`}>Informação válida até</label>
                     <input
                       id={`valid-until-${service.id}`}
@@ -4448,7 +4650,7 @@ export default function App() {
                       max="9999-12-30T23:59"
                       required
                       aria-describedby={`valid-until-help-${service.id}`}
-                      className="min-h-12 rounded-lg border-2 border-slate-500 px-3"
+                      className="min-h-12 w-full min-w-0 rounded-lg border-2 border-slate-500 px-3"
                     />
                     <p id={`valid-until-help-${service.id}`} className="text-sm text-slate-700">
                       Depois desta data, os cuidadores são avisados de que a informação pode estar desatualizada.
@@ -4486,22 +4688,7 @@ export default function App() {
           Pesquisar serviços de apoio
         </h2>
 
-        <form className="mt-4 grid gap-4 rounded-2xl border-2 border-slate-300 bg-white p-5 sm:grid-cols-3" onSubmit={handleSearch}>
-          <label>
-            <span className="block font-semibold">Tipo de serviço</span>
-            <select
-              className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
-              value={type}
-              onChange={(event) => setType(event.target.value)}
-            >
-              {SERVICE_TYPES.map(([value, label]) => (
-                <option key={value || 'ALL'} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-
+        <form className="mt-4 grid gap-4 rounded-2xl border-2 border-slate-300 bg-white p-5" onSubmit={handleSearch}>
           <label>
             <span className="block font-semibold">Zona</span>
             <input
@@ -4513,49 +4700,78 @@ export default function App() {
             />
           </label>
 
-          <div>
-            <label>
-              <span className="block font-semibold">Estado</span>
-              <select
-                aria-describedby="status-filter-hint"
-                className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
-              >
-                {STATUS_FILTERS.map(([value, label]) => (
-                  <option key={value || 'ANY'} value={value}>{label}</option>
-                ))}
-              </select>
-            </label>
-            <p id="status-filter-hint" className="mt-1 text-sm text-slate-700">
-              É o último estado indicado, não em tempo real. Serviços com estado desconhecido não aparecem ao filtrar.
-            </p>
+          <div className="rounded-xl border-2 border-slate-300">
+            <button
+              className="flex min-h-12 w-full items-center justify-between gap-3 rounded-lg px-4 py-3 text-left font-bold text-sky-900 hover:bg-sky-50"
+              type="button"
+              aria-expanded={filtersOpen}
+              aria-controls="service-search-filters"
+              onClick={() => setFiltersOpen((open) => !open)}
+            >
+              Filtros de pesquisa
+              <span aria-hidden="true">{filtersOpen ? '−' : '+'}</span>
+            </button>
+            <div id="service-search-filters" hidden={!filtersOpen}>
+              <div className="grid gap-4 border-t-2 border-slate-300 p-4 sm:grid-cols-2">
+                <label>
+                  <span className="block font-semibold">Tipo de serviço</span>
+                  <select
+                    className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                    value={type}
+                    onChange={(event) => setType(event.target.value)}
+                  >
+                    {SERVICE_TYPES.map(([value, label]) => (
+                      <option key={value || 'ALL'} value={value}>{label}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <div>
+                  <label>
+                    <span className="block font-semibold">Estado</span>
+                    <select
+                      aria-describedby="status-filter-hint"
+                      className="mt-1 min-h-12 w-full rounded-xl border-2 border-slate-500 bg-white px-4 py-3 text-lg"
+                      value={statusFilter}
+                      onChange={(event) => setStatusFilter(event.target.value)}
+                    >
+                      {STATUS_FILTERS.map(([value, label]) => (
+                        <option key={value || 'ANY'} value={value}>{label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <p id="status-filter-hint" className="mt-1 text-sm text-slate-700">
+                    É o último estado indicado, não em tempo real. Serviços com estado desconhecido não aparecem ao filtrar.
+                  </p>
+                </div>
+
+                <fieldset className="sm:col-span-2">
+                  <legend className="font-semibold">Necessidades de acessibilidade (opcional)</legend>
+                  <p className="mt-1 text-sm text-slate-700">
+                    Mostra só serviços que indicam tudo o que escolher. Serviços sem essa informação não aparecem.
+                  </p>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {ACCESSIBILITY_TAGS.map(([tag, label]) => (
+                      <label key={tag} className="flex min-h-12 items-center gap-3 rounded-xl border-2 border-slate-500 bg-white px-4 py-2">
+                        <input
+                          className="h-5 w-5 shrink-0"
+                          type="checkbox"
+                          checked={accessibilityFilter.includes(tag)}
+                          onChange={(event) => setAccessibilityFilter((current) => event.target.checked
+                            ? [...current, tag]
+                            : current.filter((value) => value !== tag))}
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              </div>
+            </div>
           </div>
 
-          <fieldset className="sm:col-span-3">
-            <legend className="font-semibold">Necessidades de acessibilidade (opcional)</legend>
-            <p className="mt-1 text-sm text-slate-700">
-              Mostra só serviços que indicam tudo o que escolher. Serviços sem essa informação não aparecem.
-            </p>
-            <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {ACCESSIBILITY_TAGS.map(([tag, label]) => (
-                <label key={tag} className="flex min-h-12 items-center gap-3 rounded-xl border-2 border-slate-500 bg-white px-4 py-2">
-                  <input
-                    className="h-5 w-5 shrink-0"
-                    type="checkbox"
-                    checked={accessibilityFilter.includes(tag)}
-                    onChange={(event) => setAccessibilityFilter((current) => event.target.checked
-                      ? [...current, tag]
-                      : current.filter((value) => value !== tag))}
-                  />
-                  <span>{label}</span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-
           <button
-            className="min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900 sm:col-span-3"
+            className="min-h-12 rounded-xl bg-sky-800 px-6 py-3 text-lg font-bold text-white hover:bg-sky-900"
             type="submit"
           >
             Pesquisar
@@ -4710,6 +4926,15 @@ export default function App() {
           <p className="rounded-xl border-2 border-red-700 bg-red-50 p-5 font-semibold text-red-950" role="alert">
             {error}
           </p>
+        ) : null}
+
+        {!loading && searchedFilters.type ? (
+          <ActiveFilter
+            label="Tipo de serviço"
+            value={TYPE_LABELS[searchedFilters.type] ?? searchedFilters.type}
+            clearLabel="Mostrar todos os tipos de serviço"
+            onClear={() => refineSearch({ nextType: '' })}
+          />
         ) : null}
 
         {!loading && searchedFilters.accessibilityTags?.length ? (

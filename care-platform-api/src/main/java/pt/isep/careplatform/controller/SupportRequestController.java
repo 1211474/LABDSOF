@@ -16,6 +16,7 @@ import pt.isep.careplatform.dto.AssignedSupportRequestResponse;
 import pt.isep.careplatform.dto.SupportRequestAnswerRequest;
 import pt.isep.careplatform.dto.SupportRequestRequest;
 import pt.isep.careplatform.dto.SupportRequestResponse;
+import pt.isep.careplatform.dto.VolunteerSupportRequestRequest;
 import pt.isep.careplatform.service.SupportRequestAnswerService;
 import pt.isep.careplatform.service.SupportRequestService;
 
@@ -44,6 +45,16 @@ public class SupportRequestController {
             @Valid @RequestBody SupportRequestRequest request
     ) {
         return supportRequestService.create(authentication.getName(), request);
+    }
+
+    @PostMapping("/volunteers")
+    @PreAuthorize("hasRole('CAREGIVER')")
+    @ResponseStatus(HttpStatus.CREATED)
+    public SupportRequestResponse createForVolunteers(
+            Authentication authentication,
+            @Valid @RequestBody VolunteerSupportRequestRequest request
+    ) {
+        return supportRequestService.createForVolunteers(authentication.getName(), request);
     }
 
     @GetMapping

@@ -87,6 +87,8 @@ directly without server-side route rewrites:
 
 The dashboard, assisted setup, network, requests, provider and administration pages require the matching signed-in role. These
 links only control navigation; the backend remains authoritative for authentication and access.
+On screens narrower than 768 px, use **Menu** to open navigation; selecting a page closes it.
+The menu can also be closed with Escape while navigating with a keyboard.
 
 ## Standard service search (US05)
 
@@ -100,6 +102,10 @@ Both `type` and `coarseLocation` are optional. Results are ordered by service na
 the selected filters and include the service `source`, verification state, location, status,
 and `lastUpdated` timestamp. The frontend displays these trust signals and a phone contact
 action for each result.
+
+On mobile, use **Filtros de pesquisa** to expand the service type, status and accessibility
+filters. The panel closes after searching while retaining the selected values. Results remain
+in a single column with a direct phone action when available and a reminder to confirm availability.
 
 ### Filter by accessibility needs (US18)
 
@@ -212,6 +218,12 @@ AI credentials. If the Care Platform API is unavailable, the endpoint returns `5
 `fallbackUrl` pointing to the standard service search. If the assistant is unavailable, returns an
 invalid response, or takes longer than eight seconds, the frontend shows an error and links to the
 standard search; it does not display a previous answer as a new result.
+
+## Assistant and provider views on mobile (US44)
+
+Below 768px wide, the assistant's question box and button stay fixed at the bottom of the screen while the assistant
+view is open, and a new answer is scrolled into view. Each service in an answer keeps its "Ligar agora" (call) button.
+The provider view fits the screen width without horizontal scrolling. From 768px up the layout is unchanged.
 
 ## Contact a service (US11)
 
@@ -463,12 +475,12 @@ support member, with the same demo password as the other demo accounts.
 Caregivers can cancel requests from the dashboard (`#/inicio`, **"Os meus pedidos de apoio" → "Cancelar pedido"**)
 or via the API. New request statuses `CANCELLED` and `EXPIRED` appear as `Cancelado` and `Expirado` on the
 dashboard. In the acceptance criteria, **OPEN** means a request nobody has accepted yet — `CREATED`,
-`NOTIFIED` or `NOTIFICATION_FAILED` in `SupportRequestStatus`.
+`NOTIFIED`, `NOTIFICATION_FAILED` or, for volunteer requests (US46), `OPEN` in `SupportRequestStatus`.
 
 - `PATCH /api/v1/support-requests/{id}/cancel` — `CAREGIVER` role only (`401` unauthenticated, `403` other
   roles). The backend checks ownership by the authenticated caregiver's email: another caregiver's
   request or an unknown id returns `404`.
-  - From `CREATED`, `NOTIFIED`, `NOTIFICATION_FAILED` or `ACCEPTED`, the status becomes `CANCELLED` and
+  - From `CREATED`, `OPEN`, `NOTIFIED`, `NOTIFICATION_FAILED` or `ACCEPTED`, the status becomes `CANCELLED` and
     returns `200` (`SupportRequestResponse`). Repeating the cancellation is idempotent: it still returns
     `200`/`CANCELLED` and never enqueues a duplicate cancellation notification.
   - `DECLINED` or `EXPIRED` requests cannot be cancelled (`409`).
@@ -525,9 +537,12 @@ and receive an alert when one of them closes:
   coarse location, status `OPEN`), **"Ver detalhes"**, **"Ligar"** and **"Deixar de acompanhar"**. Service
   details offer **"Avisar-me se este serviço fechar"** / **"Deixar de acompanhar"**.
 
-Flyway migration `V25__service_closure_notifications.sql` makes `notification_outbox.support_request_id`
+Flyway migration `V26__service_closure_notifications.sql` makes `notification_outbox.support_request_id`
 nullable, adds `service_id`/`caregiver_id` and the recipient check constraint, and creates
 `caregiver_relied_services` with its unique `(caregiver_id, service_id)` link.
+
+A request without a recipient contact (a volunteer request, or one whose contact was removed) is
+cancelled without a cancellation notification.
 
 ## Volunteer profile registration (US45)
 
@@ -538,7 +553,36 @@ Users with the `VOLUNTEER` role can manage their own volunteer profile:
 - `GET /api/v1/volunteers/{id}` and `PATCH /api/v1/volunteers/{id}` return or update the profile only for its owner (`403 Forbidden` for any other volunteer or role, `401 Unauthorized` when unauthenticated).
 - `district` must come from the closed list of Portugal's 18 districts + 2 autonomous regions (`District` enum), `supportTypes` from coarse non-medical tags (`VolunteerSupportType` enum: `COMPANIONSHIP`, `TRANSPORT`, `SHOPPING`, `PHARMACY_PICKUP`, `MEAL_PREPARATION`, `OTHER_NON_MEDICAL`), and `notificationsEnabled` toggles eligibility for new requests.
 - `vettingStatus` defaults to `PENDING` (see draft **ADR-014** in `docs/geral.md`) and cannot be supplied by the client. Volunteers are eligible for requests only when `vettingStatus == APPROVED` and `notificationsEnabled == true`.
-- Migration `V23__volunteer_profile.sql` follows `V22__removable_emergency_contacts.sql` and seeds demo account `ines@example.com` (`VOLUNTEER`, same demo password as the other demo accounts). Flyway migration `V24__support_request_cancel_expire.sql` adds the US50 outbox kind and expiry indexes; `V25__service_closure_notifications.sql` adds the US32 relied-services table and closure outbox columns.
+- Migration `V23__volunteer_profile.sql` follows `V22__removable_emergency_contacts.sql` and seeds demo account `ines@example.com` (`VOLUNTEER`, same demo password as the other demo accounts). Flyway migration `V24__support_request_cancel_expire.sql` adds the US50 outbox kind and expiry indexes; `V25__volunteer_support_requests.sql` adds volunteer request support; `V26__service_closure_notifications.sql` adds the US32 relied-services table and closure outbox columns.
+
+## Request support from volunteers (US46)
+
+When their usual network fails, a caregiver can ask the volunteers of a district for help, with the
+**"Pedir apoio a voluntários"** form on `#/rede`, next to the request to a contact.
+
+- `POST /api/v1/support-requests/volunteers` — `CAREGIVER` role only (`401` unauthenticated, `403`
+  other roles). Body: `district` (`District`), `supportType` (`VolunteerSupportType`), `neededAt` and an
+  optional `note`. It returns `201` with a request in the `OPEN` state and `audience: "VOLUNTEERS"`.
+- Unknown or missing values, a `neededAt` that is not in the future, a note over 200 characters (after
+  trimming) or any other field give `400`. There is no document upload. The form asks not to write health
+  or personal data in the note and shows "Em caso de emergência ligue 112".
+- A caregiver can have at most 3 volunteer requests `OPEN` and not yet past due; a fourth gets `409`.
+  Cancelled, expired and past-due requests, and requests to contacts, do not count. The caregiver row is
+  locked while counting, so simultaneous requests cannot exceed the limit.
+- The request is listed, cancelled and expired like any other (US50). Responses for requests to contacts
+  are unchanged; `audience`, `district` and `note` only appear on volunteer requests, whose
+  `notification` is `null`.
+- **Not yet:** volunteers are not notified (US47), have no inbox (US48) and cannot accept (US49).
+
+```bash
+curl -X POST http://localhost:8080/api/v1/support-requests/volunteers \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <caregiver-token>" \
+  -d '{"district":"PORTO","supportType":"SHOPPING","neededAt":"2027-12-01T10:00:00Z"}'
+```
+
+Flyway migration `V25__volunteer_support_requests.sql` adds `support_requests.audience` (existing rows
+are `CONTACT`), `district` and `note`.
 
 ## Support-request notifications (US14)
 

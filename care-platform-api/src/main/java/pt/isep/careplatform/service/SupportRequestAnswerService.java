@@ -66,7 +66,9 @@ public class SupportRequestAnswerService {
         User member = supportMember(email);
         SupportRequest request = supportRequestRepository.findWithLockById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Pedido de apoio não encontrado"));
-        if (!member.getEmail().equalsIgnoreCase(request.getRecipientContact().getEmail())) {
+        // No contact: a volunteer request, or one whose contact was removed. Neither is assigned to anyone.
+        if (request.getRecipientContact() == null
+                || !member.getEmail().equalsIgnoreCase(request.getRecipientContact().getEmail())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Este pedido não lhe foi atribuído");
         }
 
